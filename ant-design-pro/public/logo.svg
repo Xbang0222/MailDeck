@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 64 64" role="img" aria-labelledby="title description">
+  <title id="title">MailDeck</title>
+  <desc id="description">A simple envelope in front of two mailbox cards</desc>
+  <style>
+    :root {
+      --maildeck-primary: #2563eb;
+      --maildeck-accent: #0891b2;
+      --maildeck-fold: #eff6ff;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --maildeck-primary: #60a5fa;
+        --maildeck-accent: #22d3ee;
+        --maildeck-fold: #0f172a;
+      }
+    }
+  </style>
+  <rect x="18" y="7" width="39" height="34" rx="8" fill="var(--maildeck-accent)" opacity=".56" transform="rotate(8 37.5 24)"/>
+  <rect x="12" y="12" width="43" height="35" rx="8" fill="var(--maildeck-accent)"/>
+  <rect x="6" y="18" width="52" height="39" rx="9" fill="var(--maildeck-primary)"/>
+  <path d="M10 25l19 15a5 5 0 0 0 6 0l19-15M10 52l15-14m29 14L39 38" fill="none" stroke="var(--maildeck-fold)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

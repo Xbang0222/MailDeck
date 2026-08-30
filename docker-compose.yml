@@ -1,0 +1,34 @@
+services:
+  maildeck:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: maildeck
+    ports:
+      - "${APP_PORT:-5001}:5000"
+    env_file:
+      - "${MAILDECK_ENV_FILE:-.env}"
+    environment:
+      GUNICORN_WORKERS: "${GUNICORN_WORKERS:-1}"
+      GUNICORN_THREADS: "${GUNICORN_THREADS:-8}"
+      GUNICORN_TIMEOUT: "${GUNICORN_TIMEOUT:-120}"
+    volumes:
+      - ./data:/app/data
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import urllib.request as u;
+          u.urlopen('http://localhost:5000/healthz', timeout=4).read()
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
