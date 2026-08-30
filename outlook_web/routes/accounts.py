@@ -17,6 +17,11 @@ def create_blueprint() -> Blueprint:
         methods=["GET"],
     )
     bp.add_url_rule(
+        "/api/accounts/<int:account_id>/password",
+        view_func=accounts_controller.api_get_account_password,
+        methods=["POST"],
+    )
+    bp.add_url_rule(
         "/api/accounts/<int:account_id>",
         view_func=accounts_controller.api_update_account,
         methods=["PUT"],

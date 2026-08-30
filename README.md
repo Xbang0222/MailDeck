@@ -60,6 +60,7 @@ docker compose up -d --build
 
 - `SECRET_KEY` 用于派生凭据加密密钥，必须长期保持不变；修改后旧凭据将无法解密。
 - 密码和 Token 字段会加密后写入数据库，但 SQLite 文件本身不是整库加密。
+- 账号编辑时，已登录用户可在密码框中查看当前账号密码；读取接口要求会话和 CSRF 校验，仅返回当前账号实际使用的密码字段，不返回 Refresh Token，且禁止缓存。
 - 不要提交 `.env`、`data/`、数据库备份或账号导出文件；导出文件包含敏感凭据。
 - 升级或迁移前请备份 `data/`，并妥善保存当前 `SECRET_KEY`。
 - 默认申请 `offline_access`、`openid`、`profile` 以及 Microsoft Graph 的 `Mail.Read`、`User.Read` 委托权限；如确需 IMAP 回退，请在 Token 工具中改选 IMAP 授权。两者都不需要 `Mail.Send`。

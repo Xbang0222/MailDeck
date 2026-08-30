@@ -43,6 +43,7 @@ import {
   downloadBlob,
   exportSelectedGroups,
   fetchAccount,
+  fetchAccountPassword,
   fetchAccounts,
   pickAccountErrorMessage,
   type RefreshAllEvent,
@@ -106,6 +107,7 @@ const AccountsPage: React.FC = () => {
   const [editAccountType, setEditAccountType] = useState<string>('outlook');
   const [editLoading, setEditLoading] = useState(false);
   const [editForm] = Form.useForm();
+  const editRequestIdRef = useRef(0);
   const [selectedRows, setSelectedRows] = useState<AccountItem[]>([]);
   const [exportOpen, setExportOpen] = useState(false);
   const [exportGroupIds, setExportGroupIds] = useState<number[]>([]);
@@ -163,11 +165,15 @@ const AccountsPage: React.FC = () => {
   );
 
   const openEdit = async (row: AccountItem) => {
+    const requestId = ++editRequestIdRef.current;
+    // 切换账号时先清掉上一账号的明文，避免异步加载期间短暂串号显示。
+    editForm.resetFields();
     setEditing(row);
     setEditAccountType(row.account_type || 'outlook');
     setEditLoading(true);
     try {
       const res = await fetchAccount(row.id);
+      if (editRequestIdRef.current !== requestId) return;
       if (res?.success === false || !res.account) {
         message.error(pickAccountErrorMessage(res, '加载账号失败'));
         setEditing(null);
@@ -185,11 +191,38 @@ const AccountsPage: React.FC = () => {
         status: acc.status || 'active',
         account_type: acc.account_type || 'outlook',
       });
+
+      // 密码是单独的显式读取动作：普通详情接口不回显凭据，
+      // 读取失败时仍保留编辑表单，用户可以继续修改备注等非敏感字段。
+      try {
+        const credentialRes = await fetchAccountPassword(row.id);
+        if (editRequestIdRef.current !== requestId) return;
+        if (credentialRes?.success === false) {
+          message.warning(
+            `${pickAccountErrorMessage(credentialRes, '读取邮箱密码失败')}，仍可继续编辑`,
+          );
+        } else {
+          const password =
+            String(acc.account_type || '').toLowerCase() === 'imap'
+              ? credentialRes?.imap_password || ''
+              : credentialRes?.password || '';
+          editForm.setFieldsValue({ password });
+        }
+      } catch (error: any) {
+        if (editRequestIdRef.current !== requestId) return;
+        const payload = error?.response?.data || error?.data || error;
+        message.warning(
+          `${pickAccountErrorMessage(payload, '读取邮箱密码失败')}，仍可继续编辑`,
+        );
+      }
     } catch (error: any) {
+      if (editRequestIdRef.current !== requestId) return;
       message.error(error?.message || '加载账号失败');
       setEditing(null);
     } finally {
-      setEditLoading(false);
+      if (editRequestIdRef.current === requestId) {
+        setEditLoading(false);
+      }
     }
   };
 
@@ -1015,8 +1048,10 @@ const AccountsPage: React.FC = () => {
         destroyOnHidden
         width={640}
         onCancel={() => {
+          ++editRequestIdRef.current;
           setEditing(null);
           setEditAccountType('outlook');
+          setEditLoading(false);
           editForm.resetFields();
         }}
         onOk={async () => {

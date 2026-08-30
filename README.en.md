@@ -60,6 +60,7 @@ Open `http://your-server:5001`; change the host port with `APP_PORT` in `.env`. 
 
 - `SECRET_KEY` derives the credential encryption key and must remain stable. Changing it makes existing encrypted credentials unreadable.
 - Password and token fields are encrypted before storage; the SQLite database file itself is not fully encrypted.
+- While editing an account, a signed-in user may view the saved mailbox password in the password field. The read endpoint requires the session and CSRF checks, returns only the credential used by that account (never the refresh token), and is marked non-cacheable.
 - Never commit `.env`, `data/`, database backups, or account exports. Exported files contain sensitive credentials.
 - Back up `data/` and retain the current `SECRET_KEY` before upgrades or migrations.
 - The default requests `offline_access`, `openid`, `profile`, and the delegated Microsoft Graph permissions `Mail.Read` and `User.Read`. Select the IMAP preset in the token tool only when IMAP fallback is required. Neither mode needs `Mail.Send`.

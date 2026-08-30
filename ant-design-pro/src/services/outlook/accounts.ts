@@ -178,6 +178,30 @@ export async function fetchAccount(accountId: number) {
   });
 }
 
+export type AccountPasswordResponse = {
+  success: boolean;
+  /** Outlook 账号的登录密码；IMAP 账号不会返回此字段。 */
+  password?: string;
+  /** IMAP 账号的授权码/应用密码；Outlook 账号不会返回此字段。 */
+  imap_password?: string;
+  error?: any;
+};
+
+/**
+ * 显式读取账号密码。接口只返回当前账号实际使用的凭据字段，
+ * 不返回 refresh_token；POST 由统一请求层附加登录态和 CSRF Token。
+ */
+export async function fetchAccountPassword(accountId: number) {
+  return outlookRequest<AccountPasswordResponse>(
+    `/api/accounts/${accountId}/password`,
+    {
+      method: 'POST',
+      data: {},
+      skipErrorHandler: true,
+    },
+  );
+}
+
 export async function updateAccount(
   accountId: number,
   body: Record<string, any>,

@@ -17,6 +17,7 @@ _FALLBACK_LOGGER.propagate = False
 ERROR_MESSAGE_EN_MAP = {
     "ACCOUNT_NOT_FOUND": "Account not found",
     "ACCOUNT_AUTH_EXPIRED": "Account authorization has expired. Please re-authorize the account",
+    "ACCOUNT_CREDENTIAL_DECRYPT_FAILED": "Account credentials could not be decrypted. Re-save the account and try again.",
     "ACCOUNT_IMPORT_FAILED": "Account import failed",
     "AUTH_REQUIRED": "Authentication required",
     "CSRF_TOKEN_INVALID": "Your session security token expired. Refresh the page and try again.",
@@ -44,6 +45,7 @@ ERROR_MESSAGE_EN_MAP = {
     "GROUP_AI_MODEL_REQUIRED": "Group AI model ID is required",
     "VERIFICATION_AI_CONFIG_INCOMPLETE": "Verification AI configuration is incomplete",
     "GROUP_UPDATE_FAILED": "Failed to update group",
+    "HISTORICAL_ACCOUNT_CREDENTIAL_DENIED": "Historical compatibility account credentials cannot be read.",
     "HTTP_ERROR": "Request failed",
     "INTERNAL_ERROR": "Internal server error",
     "LEGACY_ERROR": "Request failed",
@@ -81,6 +83,7 @@ STATUS_MESSAGE_EN_MAP = {
 ERROR_MESSAGE_MAP = {
     "ACCOUNT_NOT_FOUND": "账号不存在",
     "ACCOUNT_AUTH_EXPIRED": "账号授权已失效，请前往「刷新 Token」页面重新授权",
+    "ACCOUNT_CREDENTIAL_DECRYPT_FAILED": "账号密码无法解密，请重新保存该账号",
     "CSRF_TOKEN_INVALID": "会话已失效，请刷新页面后重试",
     "EMAIL_NOTIFICATION_RECIPIENT_INVALID": "接收通知邮箱格式无效",
     "EMAIL_NOTIFICATION_RECIPIENT_NOT_CONFIGURED": "请先配置接收通知邮箱",
@@ -100,6 +103,7 @@ ERROR_MESSAGE_MAP = {
     "GROUP_NOT_FOUND": "分组不存在",
     "GROUP_VERIFICATION_LENGTH_INVALID": "分组验证码长度范围格式无效",
     "GROUP_VERIFICATION_REGEX_INVALID": "分组验证码正则表达式无效",
+    "HISTORICAL_ACCOUNT_CREDENTIAL_DENIED": "历史兼容账号不属于当前产品，不能读取密码",
     "GROUP_AI_MODEL_REQUIRED": "请填写模型 ID",
     "VERIFICATION_AI_CONFIG_INCOMPLETE": "验证码 AI 配置不完整",
     "INVALID_PARAM": "参数错误",

@@ -103,7 +103,6 @@ def decrypt_data(encrypted_data: str) -> str:
 
         error_msg = f"Failed to decrypt data: {str(e)}"
         print(f"[ERROR] {error_msg}", file=sys.stderr)
-        print(f"[ERROR] Data preview: {encrypted_data[:50]}...", file=sys.stderr)
         print(
             "[ERROR] This usually means SECRET_KEY has changed or data is corrupted",
             file=sys.stderr,

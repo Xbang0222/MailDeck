@@ -241,7 +241,7 @@ def api_get_account(account_id: int) -> Any:
             "account": {
                 "id": account["id"],
                 "email": account["email"],
-                # 敏感字段默认不回显（避免泄露）；如需查看请走"导出+二次验证"
+                # 列表/详情默认不回显；编辑窗口的单账号查看走受保护的凭据接口。
                 "password": "",
                 "client_id": account["client_id"],
                 "refresh_token": "",
@@ -267,6 +267,67 @@ def api_get_account(account_id: int) -> Any:
             },
         }
     )
+
+
+@login_required
+def api_get_account_password(account_id: int) -> Any:
+    """在登录并通过 CSRF 校验后，显式读取当前账号的邮箱密码。
+
+    普通账号列表和详情接口始终不回显凭据；此接口只返回当前账号实际使用的
+    `password`（Outlook）或 `imap_password`（IMAP），绝不返回 refresh_token。
+    历史兼容账号不属于当前产品范围，也不允许通过此接口读取凭据。
+    """
+    db = get_db()
+    row = db.execute(
+        """
+        SELECT account_type, provider, password, imap_password
+        FROM accounts
+        WHERE id = ?
+        """,
+        (account_id,),
+    ).fetchone()
+    if not row:
+        return build_error_response(
+            "ACCOUNT_NOT_FOUND",
+            "账号不存在",
+            message_en="Account not found",
+            status=404,
+        )
+
+    if _is_historical_compatibility_account(row["provider"]):
+        return build_error_response(
+            "HISTORICAL_ACCOUNT_CREDENTIAL_DENIED",
+            "历史兼容账号不属于当前产品，不能读取密码",
+            message_en="Historical compatibility account credentials cannot be read.",
+            status=403,
+        )
+
+    account_type = str(row["account_type"] or "outlook").strip().lower()
+    field_name = "imap_password" if account_type == "imap" else "password"
+    raw_value = row[field_name]
+    try:
+        credential = decrypt_data(raw_value) if raw_value else ""
+    except Exception:
+        # 不把密文或底层异常细节返回给浏览器，避免误把不可用凭据当作明文展示。
+        return build_error_response(
+            "ACCOUNT_CREDENTIAL_DECRYPT_FAILED",
+            "账号密码无法解密，请重新保存该账号",
+            message_en="Account credentials could not be decrypted. Re-save the account and try again.",
+            status=500,
+        )
+
+    # 记录访问动作但不记录密码本身；禁止浏览器、反向代理和 CDN 缓存明文凭据。
+    log_audit(
+        "view_credential",
+        "account",
+        str(account_id),
+        f"读取账号凭据字段：{field_name}",
+    )
+    response = jsonify({"success": True, field_name: credential})
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    response.headers["Pragma"] = "no-cache"
+    response.headers["Expires"] = "0"
+    return response
 
 
 @login_required
