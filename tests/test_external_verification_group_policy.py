@@ -140,8 +140,9 @@ class ExternalVerificationGroupPolicyTests(unittest.TestCase):
         code = (resp.get_json().get("data") or {}).get("verification_code")
         self.assertEqual(code, "1234")
 
+    @patch("outlook_web.services.graph.get_email_detail_graph", return_value=None)
     @patch("outlook_web.services.graph.get_emails_graph")
-    def test_external_extract_group_ai_legacy_fields_do_not_block(self, mock_list):
+    def test_external_extract_group_ai_legacy_fields_do_not_block(self, mock_list, _mock_detail):
         gid = self._create_group_with_policy(length="6-6", regex="", ai_enabled=1, ai_model="")
         email_addr = self._insert_outlook_account(gid)
         mock_list.return_value = {"success": True, "emails": [self._graph_email()]}

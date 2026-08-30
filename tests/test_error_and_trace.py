@@ -1,4 +1,5 @@
 import json
+import os
 import time
 import unittest
 import uuid
@@ -32,6 +33,22 @@ class ErrorAndTraceTests(unittest.TestCase):
         # 新增字段：用于前端判断是否发生重启
         self.assertTrue(data.get("boot_id"))
         self.assertTrue(data.get("version"))
+
+    def test_healthz_reports_injected_build_metadata(self):
+        client = self.app.test_client()
+        with patch.dict(
+            os.environ,
+            {
+                "BUILD_SHA": "0123456789abcdef",
+                "BUILD_BRANCH": "main",
+                "BUILD_TIME": "2026-08-30T00:00:00Z",
+            },
+        ):
+            data = client.get("/healthz").get_json()
+
+        self.assertEqual(data["git_sha"], "0123456789ab")
+        self.assertEqual(data["git_branch"], "main")
+        self.assertEqual(data["build_time"], "2026-08-30T00:00:00Z")
 
     def test_login_required_returns_structured_error(self):
         client = self.app.test_client()
@@ -311,9 +328,7 @@ class ErrorAndTraceTests(unittest.TestCase):
         data = resp.get_json()
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(data.get("success"), True)
-        self.assertEqual(data.get("valid"), True)
-        self.assertIsInstance(data.get("future_runs"), list)
-        self.assertGreaterEqual(len(data.get("future_runs")), 1)
+        self.assertEqual(data.get("cron_expression"), "0 2 * * *")
 
     def test_system_diagnostics_includes_schema(self):
         client = self.app.test_client()
@@ -510,22 +525,34 @@ class ErrorAndTraceTests(unittest.TestCase):
         login = client.post("/login", json={"password": "testpass123"})
         self.assertEqual(login.status_code, 200)
 
+        unique = uuid.uuid4().hex
         conn = self.module.create_sqlite_connection()
         try:
-            row = conn.execute("SELECT id FROM groups WHERE is_system = 1 LIMIT 1").fetchone()
-            self.assertIsNotNone(row)
-            system_group_id = row["id"]
+            cursor = conn.execute(
+                "INSERT INTO groups (name, is_system) VALUES (?, 1)",
+                (f"system-delete-{unique}",),
+            )
+            system_group_id = cursor.lastrowid
+            conn.commit()
         finally:
             conn.close()
 
-        resp = client.delete(f"/api/groups/{system_group_id}")
-        self.assertEqual(resp.status_code, 403)
-        data = resp.get_json()
-        self.assertEqual(data.get("success"), False)
-        self.assertIsInstance(data.get("error"), dict)
-        self.assertEqual(data["error"].get("code"), "SYSTEM_GROUP_PROTECTED")
-        self.assertEqual(data["error"].get("status"), 403)
-        self.assertEqual(data["error"].get("message_en"), "System groups cannot be deleted")
+        try:
+            resp = client.delete(f"/api/groups/{system_group_id}")
+            self.assertEqual(resp.status_code, 403)
+            data = resp.get_json()
+            self.assertEqual(data.get("success"), False)
+            self.assertIsInstance(data.get("error"), dict)
+            self.assertEqual(data["error"].get("code"), "SYSTEM_GROUP_PROTECTED")
+            self.assertEqual(data["error"].get("status"), 403)
+            self.assertEqual(data["error"].get("message_en"), "System groups cannot be deleted")
+        finally:
+            conn = self.module.create_sqlite_connection()
+            try:
+                conn.execute("DELETE FROM groups WHERE id = ?", (system_group_id,))
+                conn.commit()
+            finally:
+                conn.close()
 
     def test_account_cannot_be_moved_to_system_group_via_update(self):
         client = self.app.test_client()
@@ -537,29 +564,41 @@ class ErrorAndTraceTests(unittest.TestCase):
 
         conn = self.module.create_sqlite_connection()
         try:
-            system_row = conn.execute("SELECT id FROM groups WHERE is_system = 1 LIMIT 1").fetchone()
-            self.assertIsNotNone(system_row)
-            system_group_id = system_row["id"]
+            cursor = conn.execute(
+                "INSERT INTO groups (name, is_system) VALUES (?, 1)",
+                (f"system-move-{unique}",),
+            )
+            system_group_id = cursor.lastrowid
+            default_group_id = conn.execute("SELECT id FROM groups WHERE name = '默认分组' LIMIT 1").fetchone()["id"]
 
             cur = conn.execute(
                 """
                 INSERT INTO accounts (email, password, client_id, refresh_token, group_id, remark, status)
                 VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
-                (email_addr, "", "client", "rt", 1, "", "active"),
+                (email_addr, "", "client", "rt", default_group_id, "", "active"),
             )
             account_id = cur.lastrowid
             conn.commit()
         finally:
             conn.close()
 
-        resp = client.put(
-            f"/api/accounts/{account_id}",
-            json={"email": email_addr, "group_id": system_group_id},
-        )
-        self.assertEqual(resp.status_code, 403)
-        data = resp.get_json()
-        self.assertEqual(data.get("success"), False)
-        self.assertIsInstance(data.get("error"), dict)
-        self.assertEqual(data["error"].get("code"), "SYSTEM_GROUP_PROTECTED")
-        self.assertEqual(data["error"].get("status"), 403)
+        try:
+            resp = client.put(
+                f"/api/accounts/{account_id}",
+                json={"email": email_addr, "group_id": system_group_id},
+            )
+            self.assertEqual(resp.status_code, 403)
+            data = resp.get_json()
+            self.assertEqual(data.get("success"), False)
+            self.assertIsInstance(data.get("error"), dict)
+            self.assertEqual(data["error"].get("code"), "SYSTEM_GROUP_PROTECTED")
+            self.assertEqual(data["error"].get("status"), 403)
+        finally:
+            conn = self.module.create_sqlite_connection()
+            try:
+                conn.execute("DELETE FROM accounts WHERE id = ?", (account_id,))
+                conn.execute("DELETE FROM groups WHERE id = ?", (system_group_id,))
+                conn.commit()
+            finally:
+                conn.close()

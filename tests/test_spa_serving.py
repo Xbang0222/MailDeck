@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -13,16 +12,16 @@ from outlook_web import spa as spa_support
 
 class TestSpaServing(unittest.TestCase):
     def test_spa_disabled_without_build(self):
-        with mock.patch.dict(os.environ, {"SPA_ENABLED": "false"}, clear=False):
-            self.assertFalse(spa_support.spa_enabled())
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with mock.patch.object(spa_support, "spa_dist_dir", return_value=Path(tmpdir)):
+                self.assertFalse(spa_support.spa_enabled())
 
     def test_spa_enabled_when_dist_exists(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             dist = Path(tmpdir)
             (dist / "index.html").write_text("<html>spa</html>", encoding="utf-8")
             with mock.patch.object(spa_support, "spa_dist_dir", return_value=dist):
-                with mock.patch.dict(os.environ, {"SPA_ENABLED": ""}, clear=False):
-                    self.assertTrue(spa_support.spa_enabled())
+                self.assertTrue(spa_support.spa_enabled())
 
     def test_send_spa_index_and_asset(self):
         with tempfile.TemporaryDirectory() as tmpdir:

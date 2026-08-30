@@ -1,21 +1,14 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Outlook 邮件 Web 应用（兼容入口）
+MailDeck Web 应用（兼容入口）
 
 目标：
 - 保持部署入口兼容：`web_outlook_app:app`
 - 内部实现已迁移到 `outlook_web/` 模块化架构
-
-关联文档：
-- PRD：docs/PRD/Outlook邮件管理工具-前后端拆分与模块化PRD.md
-- FD：docs/FD/Outlook邮件管理工具-前后端拆分与模块化FD.md
-- TDD：docs/TDD/Outlook邮件管理工具-前后端拆分与模块化TDD.md
-- DEV：docs/DEV/00002-前后端拆分-开发者指南.md
 """
 
 import os
-import sys
 
 try:
     # 兼容直接执行 `python web_outlook_app.py` 的场景：
@@ -41,7 +34,6 @@ from outlook_web.security.auth import MAX_LOGIN_ATTEMPTS
 from outlook_web.security.crypto import decrypt_data, encrypt_data
 from outlook_web.services import graph as graph_service
 from outlook_web.services import scheduler as scheduler_service
-from outlook_web.services.temp_mail_plugin_cli import main as temp_mail_plugin_cli_main
 
 # 在脚本运行场景（__main__）中，调度器由 main block 统一控制，
 # 避免 debug reloader 父进程误启后台线程。
@@ -68,7 +60,7 @@ def main() -> None:
     debug = os.getenv("FLASK_ENV", "production") != "production"
 
     print("=" * 60)
-    print("Outlook 邮件 Web 应用")
+    print("MailDeck Web 应用")
     print("=" * 60)
     print(f"访问地址: http://{host}:{port}")
     print(f"运行模式: {'开发' if debug else '生产'}")
@@ -87,6 +79,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) > 1 and sys.argv[1] in {"install-provider", "uninstall-provider", "list-providers"}:
-        raise SystemExit(temp_mail_plugin_cli_main(sys.argv[1:]))
     main()

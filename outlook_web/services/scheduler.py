@@ -155,112 +155,6 @@ def _configure_email_notification_job(scheduler, app) -> None:
     print(f"✓ 统一通知分发 Job 已配置（轮询间隔：{interval} 秒）")
 
 
-def _configure_probe_poll_job(scheduler, app) -> None:
-    """P2: 注册异步探测轮询 Job。每 5 秒执行一次，处理 pending 探测并清理过期记录。"""
-    from outlook_web.services.external_api import (
-        cleanup_expired_probes,
-        poll_pending_probes,
-    )
-
-    try:
-        scheduler.remove_job("external_probe_poll")
-    except Exception:
-        pass
-
-    def _probe_poll_task():
-        try:
-            poll_pending_probes(app)
-            cleanup_expired_probes(app, max_age_minutes=30)
-        except Exception:
-            pass
-
-    scheduler.add_job(
-        func=_probe_poll_task,
-        trigger="interval",
-        seconds=5,
-        id="external_probe_poll",
-        name="对外 API 异步探测",
-        replace_existing=True,
-        max_instances=1,
-        coalesce=True,
-        misfire_grace_time=10,
-    )
-    print("✓ 对外 API 异步探测 Job 已配置（轮询间隔：5 秒）")
-
-
-def _configure_pool_maintenance_jobs(scheduler) -> None:
-    try:
-        scheduler.remove_job("pool_expire_stale_claims")
-    except Exception:
-        pass
-    try:
-        scheduler.remove_job("pool_recover_cooldown")
-    except Exception:
-        pass
-
-    def _expire_task():
-        try:
-            from outlook_web.db import create_sqlite_connection
-            from outlook_web.repositories import pool as pool_repo
-
-            conn = create_sqlite_connection()
-            try:
-                expired = pool_repo.expire_stale_claims(conn)
-                if expired:
-                    print(f"[pool] 过期 claims 回收：{expired} 条")
-                expired_temp = pool_repo.expire_stale_temp_claims(conn)
-                if expired_temp:
-                    print(f"[pool] 过期临时邮箱 claims 回收：{expired_temp} 条")
-            finally:
-                conn.close()
-        except Exception:
-            pass
-
-    def _recover_task():
-        try:
-            from outlook_web.db import create_sqlite_connection
-            from outlook_web.repositories import pool as pool_repo
-
-            conn = create_sqlite_connection()
-            try:
-                row = conn.execute("SELECT value FROM settings WHERE key = 'pool_cooldown_seconds'").fetchone()
-                cooldown_seconds = int(row["value"]) if row and row["value"] else 86400
-                recovered = pool_repo.recover_cooldown(conn, cooldown_seconds)
-                if recovered:
-                    print(f"[pool] cooldown 恢复：{recovered} 条")
-                recovered_temp = pool_repo.recover_cooldown_temp(conn, cooldown_seconds)
-                if recovered_temp:
-                    print(f"[pool] 临时邮箱 cooldown 恢复：{recovered_temp} 条")
-            finally:
-                conn.close()
-        except Exception:
-            pass
-
-    scheduler.add_job(
-        func=_expire_task,
-        trigger="interval",
-        seconds=60,
-        id="pool_expire_stale_claims",
-        name="邮箱池过期 Claim 回收",
-        replace_existing=True,
-        max_instances=1,
-        coalesce=True,
-        misfire_grace_time=60,
-    )
-    scheduler.add_job(
-        func=_recover_task,
-        trigger="interval",
-        seconds=300,
-        id="pool_recover_cooldown",
-        name="邮箱池 Cooldown 恢复",
-        replace_existing=True,
-        max_instances=1,
-        coalesce=True,
-        misfire_grace_time=120,
-    )
-    print("✓ 邮箱池维护 Job 已配置（expire: 60s，recover: 300s）")
-
-
 def configure_scheduler_jobs(scheduler, app, test_refresh_token) -> None:
     try:
         from apscheduler.triggers.cron import CronTrigger
@@ -290,8 +184,6 @@ def configure_scheduler_jobs(scheduler, app, test_refresh_token) -> None:
     )
 
     _configure_email_notification_job(scheduler, app)
-    _configure_probe_poll_job(scheduler, app)
-    _configure_pool_maintenance_jobs(scheduler)
 
     # 刷新 Job：根据 enable_scheduled 决定是否启用
     try:

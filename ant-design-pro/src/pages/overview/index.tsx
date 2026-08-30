@@ -4,6 +4,7 @@ import {
   StatisticCard,
 } from '@ant-design/pro-components';
 import { useQuery } from '@tanstack/react-query';
+import { history, useIntl } from '@umijs/max';
 import {
   Alert,
   Button,
@@ -22,12 +23,10 @@ import {
   fetchOverviewActivity,
   fetchOverviewExternalApi,
   fetchOverviewPerformance,
-  fetchOverviewPool,
   fetchOverviewSummary,
   fetchOverviewVerification,
   type OverviewActivity,
   type OverviewExternalApi,
-  type OverviewPool,
   type OverviewSummary,
   type OverviewVerification,
 } from '@/services/outlook/overview';
@@ -40,13 +39,11 @@ import {
   formatPercent,
   formatTime,
 } from './utils';
-import { history, useIntl } from '@umijs/max';
 
 type TabKey =
   | 'summary'
   | 'verification'
   | 'external-api'
-  | 'pool'
   | 'performance'
   | 'activity';
 
@@ -54,15 +51,14 @@ const TAB_KEYS = new Set<TabKey>([
   'summary',
   'verification',
   'external-api',
-  'pool',
   'performance',
   'activity',
 ]);
 
 function getInitialTab(): TabKey {
-  const requested = new URLSearchParams(history.location.search).get('tab') as
-    | TabKey
-    | null;
+  const requested = new URLSearchParams(history.location.search).get(
+    'tab',
+  ) as TabKey | null;
   return requested && TAB_KEYS.has(requested) ? requested : 'summary';
 }
 
@@ -78,7 +74,9 @@ function ProgressList({
   }>;
 }) {
   if (!items.length) {
-    return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无数据" />;
+    return (
+      <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无数据" />
+    );
   }
   return (
     <Space direction="vertical" style={{ width: '100%' }} size={12}>
@@ -120,7 +118,6 @@ const SummaryPane: React.FC<{ data?: OverviewSummary; loading: boolean }> = ({
   loading,
 }) => {
   const account = data?.account_status || {};
-  const pool = data?.pool_snapshot || {};
   const refresh = data?.refresh_health || {};
   const kpi = data?.kpi || {};
 
@@ -141,9 +138,9 @@ const SummaryPane: React.FC<{ data?: OverviewSummary; loading: boolean }> = ({
           <StatisticCard
             loading={loading}
             statistic={{
-              title: '邮箱池可用',
-              value: pool.available || 0,
-              description: `占用 ${formatNumber(pool.in_use || 0)}`,
+              title: '活跃账号',
+              value: account.active || 0,
+              description: `异常 ${formatNumber(account.error || 0)}`,
             }}
           />
         </Col>
@@ -153,7 +150,7 @@ const SummaryPane: React.FC<{ data?: OverviewSummary; loading: boolean }> = ({
             statistic={{
               title: '今日验证码提取',
               value: kpi.verification_extracted || 0,
-              description: `临时邮箱 ${formatNumber(kpi.temp_emails_active || 0)}`,
+              description: '近 24 小时',
             }}
           />
         </Col>
@@ -202,35 +199,6 @@ const SummaryPane: React.FC<{ data?: OverviewSummary; loading: boolean }> = ({
           </ProCard>
         </Col>
         <Col xs={24} md={12}>
-          <ProCard title="邮箱池快照" variant="outlined" loading={loading}>
-            <ProgressList
-              items={[
-                {
-                  label: '可用',
-                  value: pool.available || 0,
-                  total: pool.total || 0,
-                  status: 'success',
-                },
-                {
-                  label: '占用中',
-                  value: pool.in_use || 0,
-                  total: pool.total || 0,
-                },
-                {
-                  label: '冷却中',
-                  value: pool.cooldown || 0,
-                  total: pool.total || 0,
-                },
-                {
-                  label: '已使用',
-                  value: pool.used || 0,
-                  total: pool.total || 0,
-                },
-              ]}
-            />
-          </ProCard>
-        </Col>
-        <Col xs={24} md={12}>
           <ProCard title="刷新健康" variant="outlined" loading={loading}>
             <Space direction="vertical" style={{ width: '100%' }}>
               <div className="ov-kv">
@@ -257,18 +225,12 @@ const SummaryPane: React.FC<{ data?: OverviewSummary; loading: boolean }> = ({
           <ProCard title="今日概览" variant="outlined" loading={loading}>
             <Space direction="vertical" style={{ width: '100%' }}>
               <div>
-                今日收件：
+                今日有新邮件账号：
                 <strong>{formatNumber(kpi.emails_received || 0)}</strong>
               </div>
               <div>
                 验证码提取：
-                <strong>
-                  {formatNumber(kpi.verification_extracted || 0)}
-                </strong>
-              </div>
-              <div>
-                活跃临时邮箱：
-                <strong>{formatNumber(kpi.temp_emails_active || 0)}</strong>
+                <strong>{formatNumber(kpi.verification_extracted || 0)}</strong>
               </div>
             </Space>
           </ProCard>
@@ -382,8 +344,7 @@ const VerificationPane: React.FC<{
             },
             {
               title: '通道',
-              render: (_, row) =>
-                channelLabel(row.channel, row.channel_label),
+              render: (_, row) => channelLabel(row.channel, row.channel_label),
             },
             {
               title: '结果',
@@ -482,9 +443,7 @@ const ExternalApiPane: React.FC<{
                       <span>{formatNumber(item.count || 0)}</span>
                     </div>
                     <Progress
-                      percent={Math.round(
-                        ((item.count || 0) / maxDaily) * 100,
-                      )}
+                      percent={Math.round(((item.count || 0) / maxDaily) * 100)}
                       showInfo={false}
                       size="small"
                     />
@@ -548,149 +507,6 @@ const ExternalApiPane: React.FC<{
   );
 };
 
-const PoolPane: React.FC<{ data?: OverviewPool; loading: boolean }> = ({
-  data,
-  loading,
-}) => {
-  const kpi = data?.kpi || {};
-  const dist = data?.operation_distribution || {};
-  const distTotal = Object.values(dist).reduce(
-    (sum, n) => sum + Number(n || 0),
-    0,
-  );
-  const topProjects = data?.project_top5 || [];
-  const recent = data?.recent_operations || [];
-
-  return (
-    <Space direction="vertical" size={16} style={{ width: '100%' }}>
-      <Row gutter={[16, 16]}>
-        <Col xs={24} sm={12} md={6}>
-          <StatisticCard
-            loading={loading}
-            statistic={{
-              title: '可用账号',
-              value: kpi.available || 0,
-              description: `占用 ${formatNumber(kpi.in_use || 0)}`,
-            }}
-          />
-        </Col>
-        <Col xs={24} sm={12} md={6}>
-          <StatisticCard
-            loading={loading}
-            statistic={{
-              title: '冷却中',
-              value: kpi.cooldown || 0,
-              description: `已使用 ${formatNumber(kpi.used || 0)}`,
-            }}
-          />
-        </Col>
-        <Col xs={24} sm={12} md={6}>
-          <StatisticCard
-            loading={loading}
-            statistic={{
-              title: '近 7 天领取',
-              value: kpi.claim_count_7d || 0,
-              description: `完成率 ${formatPercent(kpi.complete_success_rate || 0)}`,
-            }}
-          />
-        </Col>
-        <Col xs={24} sm={12} md={6}>
-          <StatisticCard
-            loading={loading}
-            statistic={{
-              title: '最长占用',
-              value: formatDurationSeconds(kpi.max_claimed_duration_s || 0),
-              description: '当前占用中',
-            }}
-          />
-        </Col>
-      </Row>
-      <Row gutter={[16, 16]}>
-        <Col xs={24} md={12}>
-          <ProCard title="操作分布" variant="outlined" loading={loading}>
-            <ProgressList
-              items={[
-                {
-                  label: '领取',
-                  value: dist.claim || 0,
-                  total: distTotal,
-                },
-                {
-                  label: '完成',
-                  value: dist.complete || 0,
-                  total: distTotal,
-                  status: 'success',
-                },
-                {
-                  label: '释放',
-                  value: dist.release || 0,
-                  total: distTotal,
-                },
-                {
-                  label: '过期回收',
-                  value: dist.expire || 0,
-                  total: distTotal,
-                  status: 'exception',
-                },
-              ]}
-            />
-          </ProCard>
-        </Col>
-        <Col xs={24} md={12}>
-          <ProCard title="项目 Top 5" variant="outlined" loading={loading}>
-            <Table
-              size="small"
-              pagination={false}
-              rowKey={(_, i) => String(i)}
-              dataSource={topProjects}
-              locale={{ emptyText: '暂无项目' }}
-              columns={[
-                {
-                  title: '项目',
-                  dataIndex: 'project_key',
-                  render: (v) => v || '--',
-                },
-                {
-                  title: '账号数',
-                  dataIndex: 'account_count',
-                  render: (v) => formatNumber(v || 0),
-                },
-                {
-                  title: '成功数',
-                  dataIndex: 'success_count',
-                  render: (v) => formatNumber(v || 0),
-                },
-                {
-                  title: '复用率',
-                  dataIndex: 'reuse_rate',
-                  render: (v) => formatPercent(v || 0),
-                },
-              ]}
-            />
-          </ProCard>
-        </Col>
-      </Row>
-      <ProCard title="最近邮箱池操作" variant="outlined" loading={loading}>
-        <Table
-          size="small"
-          pagination={false}
-          rowKey={(_, i) => String(i)}
-          dataSource={recent}
-          locale={{ emptyText: '暂无操作' }}
-          columns={Object.keys(recent[0] || { action: 1, created_at: 1 }).map(
-            (key) => ({
-              title: key,
-              dataIndex: key,
-              render: (v: any) =>
-                typeof v === 'object' ? JSON.stringify(v) : String(v ?? '--'),
-            }),
-          )}
-        />
-      </ProCard>
-    </Space>
-  );
-};
-
 const ACTIVITY_KPI_LABELS: Record<string, string> = {
   audit_ops_24h: '审计操作 (24h)',
   notification_total_24h: '通知推送 (24h)',
@@ -702,14 +518,18 @@ const ActivityPane: React.FC<{
   loading: boolean;
 }> = ({ data, loading }) => {
   // 后端契约: kpi + notification_stats + op_type_dist + timeline（兼容 recent/items/by_action）
-  const timeline = (data?.timeline || data?.recent || data?.items || []) as Array<
-    Record<string, any>
-  >;
+  const timeline = (data?.timeline ||
+    data?.recent ||
+    data?.items ||
+    []) as Array<Record<string, any>>;
   const opRows = (data?.op_type_dist || data?.by_action || []) as Array<
     Record<string, any>
   >;
   const notificationRows = Object.entries(data?.notification_stats || {}).map(
-    ([channel, stats]) => ({ channel, ...((stats || {}) as Record<string, any>) }),
+    ([channel, stats]) => ({
+      channel,
+      ...((stats || {}) as Record<string, any>),
+    }),
   );
   const kpiEntries = Object.entries(data?.kpi || {});
 
@@ -724,9 +544,7 @@ const ActivityPane: React.FC<{
                 statistic={{
                   title: ACTIVITY_KPI_LABELS[key] || key,
                   value:
-                    typeof value === 'number'
-                      ? value
-                      : String(value ?? '--'),
+                    typeof value === 'number' ? value : String(value ?? '--'),
                 }}
               />
             </Col>
@@ -743,8 +561,16 @@ const ActivityPane: React.FC<{
               dataSource={notificationRows}
               locale={{ emptyText: '暂无通知数据' }}
               columns={[
-                { title: '渠道', dataIndex: 'channel', render: (v) => channelLabel(v) },
-                { title: '总数', dataIndex: 'count', render: (v) => formatNumber(v || 0) },
+                {
+                  title: '渠道',
+                  dataIndex: 'channel',
+                  render: (v) => channelLabel(v),
+                },
+                {
+                  title: '总数',
+                  dataIndex: 'count',
+                  render: (v) => formatNumber(v || 0),
+                },
                 {
                   title: '成功',
                   dataIndex: 'success_count',
@@ -773,7 +599,11 @@ const ActivityPane: React.FC<{
                   dataIndex: 'action_group',
                   render: (_, row) => row.action_group || row.action || '--',
                 },
-                { title: '数量', dataIndex: 'count', render: (v) => formatNumber(v || 0) },
+                {
+                  title: '数量',
+                  dataIndex: 'count',
+                  render: (v) => formatNumber(v || 0),
+                },
               ]}
             />
           </ProCard>
@@ -787,8 +617,18 @@ const ActivityPane: React.FC<{
             rowKey={(row, i) => String(row.time || i)}
             dataSource={timeline}
             columns={[
-              { title: '时间', dataIndex: 'time', width: 180, render: (v) => formatTime(v) },
-              { title: '动作', dataIndex: 'action', ellipsis: true, render: (v) => v || '--' },
+              {
+                title: '时间',
+                dataIndex: 'time',
+                width: 180,
+                render: (v) => formatTime(v),
+              },
+              {
+                title: '动作',
+                dataIndex: 'action',
+                ellipsis: true,
+                render: (v) => v || '--',
+              },
               {
                 title: '状态',
                 dataIndex: 'status',
@@ -804,8 +644,17 @@ const ActivityPane: React.FC<{
                   return <Tag color={color}>{v || '--'}</Tag>;
                 },
               },
-              { title: '资源', dataIndex: 'resource_type', width: 120, render: (v) => v || '--' },
-              { title: '操作者', dataIndex: 'operator', render: (v) => v || '--' },
+              {
+                title: '资源',
+                dataIndex: 'resource_type',
+                width: 120,
+                render: (v) => v || '--',
+              },
+              {
+                title: '操作者',
+                dataIndex: 'operator',
+                render: (v) => v || '--',
+              },
               {
                 title: '渠道',
                 dataIndex: 'channel',
@@ -853,11 +702,6 @@ const OverviewPage: React.FC = () => {
     queryFn: fetchOverviewExternalApi,
     enabled: activeTab === 'external-api',
   });
-  const poolQuery = useQuery({
-    queryKey: ['overview', 'pool'],
-    queryFn: fetchOverviewPool,
-    enabled: activeTab === 'pool',
-  });
   const activityQuery = useQuery({
     queryKey: ['overview', 'activity'],
     queryFn: fetchOverviewActivity,
@@ -904,14 +748,6 @@ const OverviewPage: React.FC = () => {
           void externalQuery.refetch();
         },
       },
-      pool: {
-        error: poolQuery.error,
-        isFetching: poolQuery.isFetching,
-        dataUpdatedAt: poolQuery.dataUpdatedAt,
-        refetch: () => {
-          void poolQuery.refetch();
-        },
-      },
       activity: {
         error: activityQuery.error,
         isFetching: activityQuery.isFetching,
@@ -944,10 +780,6 @@ const OverviewPage: React.FC = () => {
     externalQuery.isFetching,
     externalQuery.dataUpdatedAt,
     externalQuery.refetch,
-    poolQuery.error,
-    poolQuery.isFetching,
-    poolQuery.dataUpdatedAt,
-    poolQuery.refetch,
     activityQuery.error,
     activityQuery.isFetching,
     activityQuery.dataUpdatedAt,
@@ -973,7 +805,7 @@ const OverviewPage: React.FC = () => {
       })}
       subTitle={intl.formatMessage({
         id: 'outlook.overview.subtitle',
-        defaultMessage: '查看账号、验证码与邮箱池运行情况',
+        defaultMessage: '查看账号、验证码与收件运行情况',
       })}
       extra={
         <Space>
@@ -1032,13 +864,6 @@ const OverviewPage: React.FC = () => {
                 data={externalQuery.data}
                 loading={externalQuery.isLoading}
               />
-            ),
-          },
-          {
-            key: 'pool',
-            label: '邮箱池',
-            children: (
-              <PoolPane data={poolQuery.data} loading={poolQuery.isLoading} />
             ),
           },
           {

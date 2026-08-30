@@ -1,6 +1,6 @@
 /**
  * @name umi 的路由配置
- * @description OutlookEmail 前端迁移路由骨架
+ * @description MailDeck 前端路由
  * @doc https://umijs.org/docs/guides/routes
  */
 export default [
@@ -47,24 +47,6 @@ export default [
     name: 'groups',
     icon: 'team',
     component: './groups',
-  },
-  {
-    path: '/temp-emails',
-    name: 'tempEmails',
-    icon: 'clockCircle',
-    component: './temp-emails',
-  },
-  {
-    path: '/pool-admin',
-    name: 'poolAdmin',
-    icon: 'database',
-    component: './pool-admin',
-  },
-  {
-    path: '/plugins',
-    name: 'plugins',
-    icon: 'appstore',
-    component: './plugins',
   },
   {
     path: '/refresh-log',

@@ -85,10 +85,9 @@ def _build_body_excerpt(message: dict[str, Any]) -> str:
 
 
 def build_business_webhook_text(source: dict[str, Any], message: dict[str, Any]) -> str:
-    source_type_text = "普通邮箱" if source.get("source_type") == "account" else "临时邮箱"
     return (
         f"来源邮箱: {_stringify(source.get('label') or source.get('email'))}\n"
-        f"来源类型: {source_type_text}\n"
+        "来源类型: Microsoft 邮箱\n"
         f"文件夹: {_stringify(message.get('folder'), default='inbox')}\n"
         f"发件人: {_stringify(message.get('sender'))}\n"
         f"主题: {_stringify(message.get('subject'), default='无主题')}\n"
@@ -215,8 +214,8 @@ def send_test_webhook_message() -> dict[str, Any]:
     }
     test_message = {
         "message_id": "webhook-test-message",
-        "subject": "[Outlook Email Plus] Webhook 测试消息",
-        "sender": "system@outlook-email-plus.local",
+        "subject": "[MailDeck] Webhook 测试消息",
+        "sender": "system@maildeck.local",
         "received_at": datetime.now().strftime("%Y-%m-%dT%H:%M:%S"),
         "preview": "如果你收到这条消息，说明 Webhook 通知配置正确。",
         "content": "如果你收到这条消息，说明 Webhook 通知配置正确。",

@@ -2,6 +2,18 @@ from __future__ import annotations
 
 import os
 
+_SECRET_KEY_PLACEHOLDERS = {
+    "your-secret-key-here",
+    "replace-me",
+    "changeme",
+}
+_LOGIN_PASSWORD_PLACEHOLDERS = {
+    "admin123",
+    "password",
+    "replace-with-a-strong-password",
+    "changeme",
+}
+
 
 def _getenv(key: str, default: str | None = None) -> str | None:
     value = os.getenv(key)
@@ -13,10 +25,10 @@ def _getenv(key: str, default: str | None = None) -> str | None:
 
 def require_secret_key() -> str:
     secret_key = _getenv("SECRET_KEY")
-    if not secret_key:
+    if not secret_key or secret_key.lower() in _SECRET_KEY_PLACEHOLDERS or len(secret_key) < 32:
         raise RuntimeError(
-            "SECRET_KEY environment variable is required. "
-            "Generate one with: python -c 'import secrets; print(secrets.token_hex(32))'"
+            "SECRET_KEY must be a non-placeholder value of at least 32 characters. "
+            "Generate one with: python3 -c 'import secrets; print(secrets.token_hex(32))'"
         )
     return secret_key
 
@@ -26,25 +38,10 @@ def get_database_path() -> str:
 
 
 def get_login_password_default() -> str:
-    return _getenv("LOGIN_PASSWORD", "admin123") or "admin123"
-
-
-def get_gptmail_base_url() -> str:
-    return _getenv("GPTMAIL_BASE_URL", "https://mail.chatgpt.org.uk") or "https://mail.chatgpt.org.uk"
-
-
-def get_gptmail_api_key_default() -> str:
-    return _getenv("GPTMAIL_API_KEY", "gpt-test") or "gpt-test"
-
-
-def get_temp_mail_base_url() -> str:
-    """正式临时邮箱上游地址；环境变量保持兼容旧 GPTMAIL_* 命名。"""
-    return get_gptmail_base_url()
-
-
-def get_temp_mail_api_key_default() -> str:
-    """正式临时邮箱 API Key 默认值；环境变量保持兼容旧 GPTMAIL_* 命名。"""
-    return get_gptmail_api_key_default()
+    password = _getenv("LOGIN_PASSWORD")
+    if not password or password.lower() in _LOGIN_PASSWORD_PLACEHOLDERS or len(password) < 8:
+        raise RuntimeError("LOGIN_PASSWORD must be a non-placeholder value of at least 8 characters.")
+    return password
 
 
 def env_true(key: str, default: bool) -> bool:
@@ -116,7 +113,9 @@ def get_oauth_redirect_uri_default() -> str:
 
 def get_oauth_scope_default() -> str:
     """OAuth 工具默认 Scope（环境变量层）。"""
-    default_scope = "offline_access https://outlook.office.com/IMAP.AccessAsUser.All"
+    default_scope = (
+        "offline_access openid profile " "https://graph.microsoft.com/Mail.Read " "https://graph.microsoft.com/User.Read"
+    )
     return _getenv("OAUTH_SCOPE", default_scope) or default_scope
 
 

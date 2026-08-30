@@ -1,16 +1,11 @@
 from __future__ import annotations
 
 import json
-from typing import Any, Dict
+from typing import Dict
 
 from outlook_web import config
 from outlook_web.db import create_sqlite_connection, get_db
 from outlook_web.security.crypto import decrypt_data
-
-DEFAULT_TEMP_MAIL_PROVIDER = "custom_domain_temp_mail"
-LEGACY_TEMP_MAIL_PROVIDER = "legacy_bridge"
-CLOUDFLARE_TEMP_MAIL_PROVIDER = "cloudflare_temp_mail"
-LEGACY_TEMP_MAIL_PROVIDER_NAMES = {"legacy_bridge", "legacy_gptmail", "gptmail"}
 
 
 def get_setting(key: str, default: str = "") -> str:
@@ -83,139 +78,6 @@ def get_login_password() -> str:
     """获取登录密码（优先从数据库读取）"""
     password = get_setting("login_password")
     return password if password else config.get_login_password_default()
-
-
-def get_legacy_gptmail_api_key() -> str:
-    """兼容读取 legacy gptmail_api_key。"""
-    return get_setting("gptmail_api_key")
-
-
-def get_temp_mail_api_key() -> str:
-    """获取正式临时邮箱 API Key，并兼容 legacy gptmail_api_key 回退。"""
-    api_key = get_setting("temp_mail_api_key")
-    if api_key:
-        return api_key
-    legacy_api_key = get_legacy_gptmail_api_key()
-    if legacy_api_key:
-        return legacy_api_key
-    return config.get_temp_mail_api_key_default()
-
-
-def get_gptmail_api_key() -> str:
-    """legacy bridge 兼容入口。"""
-    return get_temp_mail_api_key()
-
-
-def normalize_temp_mail_provider_name(value: str | None) -> str:
-    normalized = str(value or "").strip()
-    if not normalized:
-        return DEFAULT_TEMP_MAIL_PROVIDER
-    if normalized.lower() in LEGACY_TEMP_MAIL_PROVIDER_NAMES:
-        return LEGACY_TEMP_MAIL_PROVIDER
-    return normalized
-
-
-def get_supported_temp_mail_provider_names() -> set[str]:
-    from outlook_web.temp_mail_registry import _REGISTRY
-
-    return set(_REGISTRY.keys())
-
-
-def is_supported_temp_mail_provider_name(value: str | None) -> bool:
-    return normalize_temp_mail_provider_name(value) in get_supported_temp_mail_provider_names()
-
-
-def validate_temp_mail_provider_name(value: str | None) -> str:
-    normalized = normalize_temp_mail_provider_name(value)
-    if normalized not in get_supported_temp_mail_provider_names():
-        raise ValueError("临时邮箱 Provider 配置无效")
-    return normalized
-
-
-def get_temp_mail_provider() -> str:
-    return normalize_temp_mail_provider_name(get_setting("temp_mail_provider", DEFAULT_TEMP_MAIL_PROVIDER))
-
-
-def get_temp_mail_runtime_provider_name(provider_name: str | None = None) -> str:
-    if provider_name is not None:
-        return normalize_temp_mail_provider_name(provider_name)
-    return get_temp_mail_provider()
-
-
-def get_temp_mail_api_base_url() -> str:
-    base_url = get_setting("temp_mail_api_base_url")
-    return base_url if base_url else config.get_temp_mail_base_url()
-
-
-def get_cf_worker_base_url() -> str:
-    """获取 Cloudflare Temp Email Worker 独立部署地址（与 GPTMail 设置完全隔离）。"""
-    return get_setting("cf_worker_base_url", "").strip()
-
-
-def get_cf_worker_admin_key() -> str:
-    """获取 Cloudflare Worker ADMIN_PASSWORDS 中的密码值（自动解密 enc: 格式）。"""
-    value = get_setting("cf_worker_admin_key", "").strip()
-    if not value:
-        return ""
-    try:
-        return decrypt_data(value)
-    except Exception:
-        # 兼容历史明文值：解密失败时直接返回明文
-        return value
-
-
-def get_temp_mail_domains() -> list[dict[str, Any]]:
-    raw = get_setting("temp_mail_domains", "[]")
-    try:
-        value = json.loads(raw)
-    except (json.JSONDecodeError, TypeError):
-        return []
-    return value if isinstance(value, list) else []
-
-
-def get_temp_mail_default_domain() -> str:
-    return get_setting("temp_mail_default_domain", "").strip()
-
-
-def get_temp_mail_prefix_rules() -> dict[str, Any]:
-    raw = get_setting("temp_mail_prefix_rules", "{}")
-    try:
-        value = json.loads(raw)
-    except (json.JSONDecodeError, TypeError):
-        return {}
-    return value if isinstance(value, dict) else {}
-
-
-def get_cf_worker_domains() -> list[dict[str, Any]]:
-    """获取 CF Worker 独立域名列表（v0.3 Tab 重构）。"""
-    raw = get_setting("cf_worker_domains", "[]")
-    try:
-        value = json.loads(raw)
-    except (json.JSONDecodeError, TypeError):
-        return []
-    return value if isinstance(value, list) else []
-
-
-def get_cf_worker_default_domain() -> str:
-    """获取 CF Worker 默认域名（v0.3 Tab 重构）。"""
-    return get_setting("cf_worker_default_domain", "").strip()
-
-
-def get_cf_worker_prefix_rules() -> dict[str, Any]:
-    """获取 CF Worker 前缀规则（v0.3 Tab 重构）。"""
-    _default_rules: dict[str, Any] = {
-        "min_length": 1,
-        "max_length": 32,
-        "pattern": "^[a-z0-9][a-z0-9._-]*$",
-    }
-    raw = get_setting("cf_worker_prefix_rules", "{}")
-    try:
-        value = json.loads(raw)
-    except (json.JSONDecodeError, TypeError):
-        return _default_rules
-    if not isinstance(value, dict) or not value:
-        return _default_rules
-    return value
 
 
 def get_external_api_key() -> str:
@@ -323,8 +185,6 @@ def get_external_api_public_mode() -> bool:
 
 def get_external_api_ip_whitelist() -> list:
     """IP 白名单列表（JSON 数组，支持 CIDR 如 '192.168.1.0/24'）。"""
-    import json
-
     raw = get_setting("external_api_ip_whitelist", "[]")
     try:
         result = json.loads(raw)
@@ -352,30 +212,8 @@ def get_external_api_disable_raw_content() -> bool:
     return get_setting("external_api_disable_raw_content", "false").lower() == "true"
 
 
-def get_pool_external_enabled() -> bool:
-    return get_setting("pool_external_enabled", "false").lower() == "true"
-
-
-def get_external_api_disable_pool_claim_random() -> bool:
-    return get_setting("external_api_disable_pool_claim_random", "false").lower() == "true"
-
-
-def get_external_api_disable_pool_claim_release() -> bool:
-    return get_setting("external_api_disable_pool_claim_release", "false").lower() == "true"
-
-
-def get_external_api_disable_pool_claim_complete() -> bool:
-    return get_setting("external_api_disable_pool_claim_complete", "false").lower() == "true"
-
-
-def get_external_api_disable_pool_stats() -> bool:
-    return get_setting("external_api_disable_pool_stats", "false").lower() == "true"
-
-
 def get_ui_layout_v2() -> dict:
     """读取前端布局状态"""
-    import json
-
     raw = get_setting("ui_layout_v2", "{}")
     try:
         return json.loads(raw)
@@ -385,8 +223,6 @@ def get_ui_layout_v2() -> dict:
 
 def set_ui_layout_v2(layout: dict) -> None:
     """写入前端布局状态"""
-    import json
-
     set_setting("ui_layout_v2", json.dumps(layout, ensure_ascii=False))
 
 

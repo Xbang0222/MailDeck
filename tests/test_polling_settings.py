@@ -96,22 +96,22 @@ class PollingSettingsTests(unittest.TestCase):
         client = self.app.test_client()
         self._login(client)
         cases = (
-            ({"polling_interval": 2}, "轮询间隔必须在 3-300 秒之间"),
-            ({"polling_interval": 301}, "轮询间隔必须在 3-300 秒之间"),
-            ({"polling_count": -1}, "轮询次数必须在 0-100 次之间"),
-            ({"polling_count": 101}, "轮询次数必须在 0-100 次之间"),
+            ({"polling_interval": 2}, "polling_interval", "3-300"),
+            ({"polling_interval": 301}, "polling_interval", "3-300"),
+            ({"polling_count": -1}, "polling_count", "0-100"),
+            ({"polling_count": 101}, "polling_count", "0-100"),
         )
 
-        for payload, expected_error in cases:
+        for payload, field, expected_range in cases:
             with self.subTest(payload=payload):
                 resp = client.put("/api/settings", json=payload)
                 self.assertEqual(resp.status_code, 400)
                 body = resp.get_json()
                 self.assertFalse(body.get("success"))
-                self.assertIn(
-                    expected_error,
-                    body.get("error", {}).get("message", ""),
-                )
+                error = body.get("error") or {}
+                self.assertEqual(error.get("code"), "SETTINGS_VALIDATION_FAILED")
+                self.assertIn(field, error.get("message", ""))
+                self.assertIn(expected_range, error.get("message", ""))
 
         settings = client.get("/api/settings").get_json().get("settings", {})
         self.assertEqual(settings.get("polling_interval"), 10)

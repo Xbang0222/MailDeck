@@ -1,6 +1,5 @@
 import unittest
 import uuid
-from unittest.mock import patch
 
 from tests._import_app import clear_login_attempts, import_web_app_module
 
@@ -43,7 +42,7 @@ class MaskingAuditAndImportTests(unittest.TestCase):
         self.assertNotIn("gptmail_api_key", settings)
         self.assertNotIn("gptmail_api_key_set", settings)
         self.assertIn("login_password_set", settings)
-        self.assertIn("temp_mail_api_key_set", settings)
+        self.assertNotIn("temp_mail_api_key_set", settings)
 
     def test_account_get_does_not_return_password_or_refresh_token(self):
         unique = uuid.uuid4().hex
@@ -93,33 +92,13 @@ class MaskingAuditAndImportTests(unittest.TestCase):
         self.assertNotIn(password, body_text)
         self.assertNotIn(refresh_token, body_text)
 
-    def test_system_group_cannot_be_renamed(self):
-        client = self.app.test_client()
-        self._login(client)
-
+    def test_fresh_install_does_not_create_removed_temp_mail_group(self):
         conn = self.module.create_sqlite_connection()
         try:
-            row = conn.execute("SELECT id, name FROM groups WHERE is_system = 1 LIMIT 1").fetchone()
-            self.assertIsNotNone(row)
-            system_group_id = row["id"]
-            system_group_name = row["name"]
+            row = conn.execute("SELECT id FROM groups WHERE name = '临时邮箱' LIMIT 1").fetchone()
         finally:
             conn.close()
-
-        resp = client.put(
-            f"/api/groups/{system_group_id}",
-            json={
-                "name": system_group_name + "_new",
-                "description": "x",
-                "color": "#111111",
-            },
-        )
-        self.assertEqual(resp.status_code, 403)
-        data = resp.get_json()
-        self.assertEqual(data.get("success"), False)
-        self.assertIsInstance(data.get("error"), dict)
-        self.assertEqual(data["error"].get("code"), "SYSTEM_GROUP_PROTECTED")
-        self.assertEqual(data["error"].get("status"), 403)
+        self.assertIsNone(row)
 
     def test_batch_import_returns_line_errors_and_parses_refresh_token_with_delimiter(
         self,
@@ -204,53 +183,10 @@ class MaskingAuditAndImportTests(unittest.TestCase):
         self.assertTrue(matched)
         self.assertTrue(matched[0].get("trace_id"))
 
-    def test_temp_email_actions_are_audited(self):
+    def test_removed_temp_email_actions_return_not_found(self):
         client = self.app.test_client()
         self._login(client)
-
-        unique = uuid.uuid4().hex
-        email_addr = f"tmp_{unique}@example.com"
-
-        # Mock legacy bridge 返回元组 (email_addr, None)
-        # 当前正式入口经 temp mail provider 间接调用兼容 bridge，因此这里仍 patch gptmail 模块。
-        from outlook_web.services import gptmail as gptmail_service
-
-        with patch.object(gptmail_service, "generate_temp_email", return_value=(email_addr, None)):
-            resp = client.post("/api/temp-emails/generate", json={})
-        self.assertEqual(resp.status_code, 200)
-        self.assertEqual(resp.get_json().get("success"), True)
-
-        create_audit = client.get("/api/audit-logs?resource_type=temp_email&action=create&limit=200")
-        self.assertEqual(create_audit.status_code, 200)
-        create_data = create_audit.get_json()
-        self.assertEqual(create_data.get("success"), True)
-        create_logs = create_data.get("logs") or []
-        self.assertTrue([r for r in create_logs if r.get("resource_id") == email_addr])
-
-        with patch.object(gptmail_service, "clear_temp_emails_from_api", return_value=True):
-            conn = self.module.create_sqlite_connection()
-            try:
-                conn.execute(
-                    """
-                    INSERT INTO temp_email_messages (message_id, email_address, subject, content, timestamp)
-                    VALUES (?, ?, ?, ?, ?)
-                    """,
-                    ("msg_" + unique, email_addr, "s", "c", 1),
-                )
-                conn.commit()
-            finally:
-                conn.close()
-
-            clear_resp = client.delete(f"/api/temp-emails/{email_addr}/clear")
-        self.assertEqual(clear_resp.status_code, 200)
-        self.assertEqual(clear_resp.get_json().get("success"), True)
-
-        audit_resp = client.get("/api/audit-logs?resource_type=temp_email_messages&action=delete&limit=200")
-        self.assertEqual(audit_resp.status_code, 200)
-        audit = audit_resp.get_json()
-        self.assertEqual(audit.get("success"), True)
-
-        logs = audit.get("logs") or []
-        matched = [r for r in logs if (r.get("resource_id") == email_addr)]
-        self.assertTrue(matched)
-        self.assertTrue(matched[0].get("trace_id"))
+        create = client.post("/api/temp-emails/generate", json={})
+        clear = client.delete("/api/temp-emails/removed@example.com/clear")
+        self.assertEqual(create.status_code, 404)
+        self.assertEqual(clear.status_code, 404)

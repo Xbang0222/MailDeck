@@ -31,6 +31,20 @@ class ReleaseVersionGateTests(unittest.TestCase):
         with patch.dict(os.environ, {"GITHUB_REF": "refs/heads/main"}, clear=False):
             self.assertEqual(gate.main(), 0)
 
+    def test_malformed_release_tag_is_rejected(self):
+        ref = "refs/tags/vfoo.bar.baz"
+        errors = gate.run_checks(ref)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("strict vX.Y.Z", errors[0])
+
+        with patch.dict(os.environ, {"GITHUB_REF": ref}, clear=False):
+            self.assertEqual(gate.main(), 1)
+
+    def test_release_suffix_is_rejected(self):
+        errors = gate.run_checks("refs/tags/v0.1.0-beta.1")
+        self.assertEqual(len(errors), 1)
+        self.assertIn("strict vX.Y.Z", errors[0])
+
     def test_tag_mismatch_exits_nonzero(self):
         with patch.dict(os.environ, {"GITHUB_REF": "refs/tags/v9.9.9"}, clear=False):
             code = gate.main()

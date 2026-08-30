@@ -9,7 +9,7 @@ import { Spin } from 'antd';
 import React, { startTransition } from 'react';
 import { outLogin } from '@/services/outlook/auth';
 import HeaderDropdown from '../HeaderDropdown';
-import { persistNavTheme } from './ThemeToggle';
+import { persistNavTheme, syncThemeDocumentAssets } from './ThemeToggle';
 
 const isDev = process.env.NODE_ENV === 'development';
 
@@ -81,6 +81,7 @@ export const AvatarDropdown: React.FC<GlobalHeaderRightProps> = ({
         const current = initialState?.settings?.navTheme;
         const next = current === 'realDark' ? 'light' : 'realDark';
         persistNavTheme(next);
+        syncThemeDocumentAssets(next);
         setInitialState((s) => ({
           ...s,
           settings: { ...s?.settings, navTheme: next },

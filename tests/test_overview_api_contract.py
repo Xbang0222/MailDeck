@@ -37,7 +37,6 @@ class TestOverviewApiContract(unittest.TestCase):
             "/api/overview/summary",
             "/api/overview/verification",
             "/api/overview/external-api",
-            "/api/overview/pool",
             "/api/overview/activity",
         ):
             with self.subTest(path=path):
@@ -52,7 +51,6 @@ class TestOverviewApiContract(unittest.TestCase):
         data = resp.get_json() or {}
         for key in (
             "account_status",
-            "pool_snapshot",
             "refresh_health",
             "kpi",
         ):
@@ -63,7 +61,6 @@ class TestOverviewApiContract(unittest.TestCase):
         for path in (
             "/api/overview/verification",
             "/api/overview/external-api",
-            "/api/overview/pool",
             "/api/overview/activity",
         ):
             with self.subTest(path=path):

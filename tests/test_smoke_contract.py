@@ -1,5 +1,9 @@
+import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
+from outlook_web import spa as spa_support
 from tests._import_app import clear_login_attempts, import_web_app_module
 
 
@@ -32,60 +36,33 @@ class SmokeContractTests(unittest.TestCase):
 
     def test_pages_are_accessible(self):
         client = self.app.test_client()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            dist = Path(tmpdir)
+            (dist / "index.html").write_text(
+                '<!doctype html><html><body><div id="root"></div>' '<script src="/umi.test.js"></script></body></html>',
+                encoding="utf-8",
+            )
+            with mock.patch.object(spa_support, "spa_dist_dir", return_value=dist):
+                # 登录页未登录也可访问；主页仍要求登录。
+                login_page = client.get("/login")
+                self.assertEqual(login_page.status_code, 200)
+                self.assertIn("text/html", login_page.content_type)
+                self.assertIn('id="root"', login_page.get_data(as_text=True))
 
-        # 登录页（未登录也可访问）
-        resp = client.get("/login")
-        self.assertEqual(resp.status_code, 200)
-        self.assertIn("text/html", (resp.headers.get("Content-Type") or ""))
+                self._login(client)
+                home_page = client.get("/")
+                self.assertEqual(home_page.status_code, 200)
+                self.assertIn("text/html", home_page.content_type)
+                self.assertIn('src="/umi.test.js"', home_page.get_data(as_text=True))
 
-        # 主页（需要登录）
-        self._login(client)
-        resp = client.get("/")
-        self.assertEqual(resp.status_code, 200)
-        self.assertIn("text/html", (resp.headers.get("Content-Type") or ""))
-        html = resp.get_data(as_text=True)
-        # 前端静态资源应已迁出（零构建）：不再内联 style/script
-        self.assertNotIn("<style>", html)
-        self.assertNotIn("<script>", html)
-        self.assertIn("css/main.css", html)
-        self.assertIn("js/main.js", html)
-        self.assertIn("js/features/groups.js", html)
-        self.assertIn("js/features/accounts.js", html)
-        self.assertIn("js/features/mailbox_compact.js", html)
-        self.assertNotIn("js/layout-manager.js", html)
-        self.assertNotIn("js/layout-bootstrap.js", html)
-        self.assertNotIn("js/state-manager.js", html)
-        self.assertNotIn("css/layout.css", html)
-        self.assertIn('id="toast-container"', html)
-        self.assertNotIn('id="toast"', html)
-
-    def test_static_asset_is_accessible(self):
+    def test_spa_build_is_required_for_pages(self):
         client = self.app.test_client()
-        resp = client.get("/static/health.txt")
-        self.assertEqual(resp.status_code, 200)
-        self.assertIn("ok", resp.get_data(as_text=True))
-        resp.close()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with mock.patch.object(spa_support, "spa_dist_dir", return_value=Path(tmpdir)):
+                self.assertEqual(client.get("/login").status_code, 503)
 
-        # 新增静态资源（P0-5）：CSS/JS 迁出与拆分
-        resp = client.get("/static/css/main.css")
-        self.assertEqual(resp.status_code, 200)
-        self.assertIn(".navbar", resp.get_data(as_text=True))
-        resp.close()
-
-        resp = client.get("/static/js/main.js")
-        self.assertEqual(resp.status_code, 200)
-        self.assertIn("initCSRFToken", resp.get_data(as_text=True))
-        resp.close()
-
-        resp = client.get("/static/js/features/groups.js")
-        self.assertEqual(resp.status_code, 200)
-        self.assertIn("loadGroups", resp.get_data(as_text=True))
-        resp.close()
-
-        resp = client.get("/static/js/features/mailbox_compact.js")
-        self.assertEqual(resp.status_code, 200)
-        self.assertIn("switchMailboxViewMode", resp.get_data(as_text=True))
-        resp.close()
+                self._login(client)
+                self.assertEqual(client.get("/").status_code, 503)
 
     def test_contract_sampled_endpoints_after_login(self):
         client = self.app.test_client()

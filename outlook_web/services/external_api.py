@@ -13,15 +13,12 @@ from outlook_web.repositories import groups as groups_repo
 from outlook_web.security.auth import get_external_api_consumer
 from outlook_web.services import graph as graph_service
 from outlook_web.services import imap as imap_service
-from outlook_web.services import (
-    mailbox_resolver,
-)
+from outlook_web.services import mailbox_resolver
 from outlook_web.services import verification_channel_routing as verification_channel_service
 from outlook_web.services.imap_generic import (
     get_email_detail_imap_generic_result,
     get_emails_imap_generic,
 )
-from outlook_web.services.temp_mail_service import TempMailError, get_temp_mail_service
 from outlook_web.services.verification_extract_log import (
     resolve_extract_log_outcome,
     write_verification_extract_log,
@@ -108,18 +105,8 @@ class AccountAccessForbiddenError(ExternalApiError):
     status = 403
 
 
-class TaskFinishedError(ExternalApiError):
-    code = "TASK_FINISHED"
-    status = 409
-
-
 class ProbeCancelledError(ExternalApiError):
     code = "PROBE_CANCELLED"
-    status = 409
-
-
-class MailboxConflictError(ExternalApiError):
-    code = "MAILBOX_CONFLICT"
     status = 409
 
 
@@ -491,19 +478,6 @@ def list_messages_for_external(
     skip = max(0, int(skip or 0))
     top = max(1, min(int(top or 20), 50))
 
-    if mailbox.get("kind") == "temp":
-        service = get_temp_mail_service()
-        try:
-            messages = service.list_messages(mailbox, sync_remote=True)
-        except TempMailError as exc:
-            raise UpstreamReadFailedError(
-                "临时邮箱上游读取失败" if exc.code == "TEMP_EMAIL_UPSTREAM_READ_FAILED" else exc.message,
-                data=exc.data,
-            ) from exc
-        sliced = messages[skip : skip + top]  # noqa: E203
-        method_label = str(sliced[0].get("method") or "Temp Mail") if sliced else "Temp Mail"
-        return sliced, method_label
-
     account = mailbox_meta
 
     account_type = (account.get("account_type") or "outlook").strip().lower()
@@ -663,18 +637,6 @@ def get_message_detail_for_external(  # noqa: C901
         raise InvalidParamError("message_id 不能为空")
 
     folder = (folder or "inbox").strip().lower() or "inbox"
-    if mailbox.get("kind") == "temp":
-        service = get_temp_mail_service()
-        try:
-            return service.refresh_message_detail(mailbox, message_id)
-        except TempMailError as exc:
-            if exc.code == "TEMP_EMAIL_MESSAGE_NOT_FOUND":
-                raise MailNotFoundError(exc.message, data={"email": email_addr, "message_id": message_id}) from exc
-            raise UpstreamReadFailedError(
-                "临时邮箱上游读取失败" if exc.code == "TEMP_EMAIL_UPSTREAM_READ_FAILED" else exc.message,
-                data=exc.data,
-            ) from exc
-
     account = mailbox_meta
     account_type = (account.get("account_type") or "outlook").strip().lower()
 
@@ -863,9 +825,6 @@ def _resolve_extract_log_channel(result: Optional[Dict[str, Any]], *, folder: st
     if mapped:
         return mapped
 
-    method_text = str(method or "").strip().lower()
-    if "temp" in method_text:
-        return "temp_mail"
     return "unknown"
 
 
@@ -1609,19 +1568,6 @@ def cleanup_expired_probes(app: Any = None, max_age_minutes: int = 30) -> int:
             ctx.pop()
 
 
-def claimed_at_to_timestamp(claimed_at: str) -> Optional[int]:
-    """将 claimed_at ISO string 转为 Unix timestamp（整数），解析失败返回 None。"""
-    if not claimed_at:
-        return None
-    try:
-        dt = _parse_datetime(claimed_at)
-        if dt:
-            return int(dt.timestamp())
-    except Exception:
-        pass
-    return None
-
-
 def resolve_external_mail_scope(
     email_addr: Optional[str],
     claim_token: Optional[str],
@@ -1629,38 +1575,16 @@ def resolve_external_mail_scope(
     allow_finished: bool = False,
 ) -> tuple[str, Optional[int]]:
     """
-    根据 email_addr 或 claim_token 确定目标邮箱地址和 baseline_timestamp。
-
-    返回 (email_addr, baseline_timestamp) 元组。
-    - 若提供 claim_token，从领取上下文获取 email 和 claimed_at 时间戳。
-    - claim_token 与 email_addr 若同时存在，claim_token 优先。
-    - claimed_at 作为邮件读取的 baseline（避免读到领取之前的旧邮件）。
+    解析普通邮箱目标。邮箱池 claim_token 已从 MailDeck 产品面移除。
     """
-    from outlook_web.services.pool import get_claim_context
-
-    baseline: Optional[int] = None
-
     if claim_token and claim_token.strip():
-        ctx = get_claim_context(claim_token=claim_token.strip())
-        if ctx is None:
-            raise InvalidParamError("claim_token 无效或已过期", data={"claim_token": claim_token})
-        resolved_email = ctx.get("email") or ""
-        if not resolved_email:
-            raise InvalidParamError("claim_token 对应账号无邮箱地址")
-        # 若 email_addr 也有值，校验一致性
-        if email_addr and email_addr.strip() and email_addr.strip().lower() != resolved_email.lower():
-            raise InvalidParamError(
-                "claim_token 与 email 不一致",
-                data={"email": email_addr, "claim_token_email": resolved_email},
-            )
-        email_addr = resolved_email
-        baseline = claimed_at_to_timestamp(ctx.get("claimed_at") or "")
+        raise InvalidParamError("MailDeck 不支持 claim_token，请直接传入 email")
 
     if not email_addr or "@" not in (email_addr or ""):
         raise InvalidParamError("email 参数无效")
 
     ensure_external_email_access(email_addr, allow_finished=allow_finished)
-    return email_addr, baseline
+    return email_addr, None
 
 
 def record_claim_read_context(
@@ -1669,32 +1593,9 @@ def record_claim_read_context(
     email_addr: str,
 ) -> None:
     """
-    当通过 claim_token 读取邮件时，记录一条 read 日志（用于审计和 debug）。
-    若无 claim_token 则静默跳过。
+    保留兼容调用点；邮箱池移除后不再记录 claim_token 上下文。
     """
-    if not claim_token or not claim_token.strip():
-        return
-    try:
-        from outlook_web.services.pool import (
-            append_claim_read_context,
-            get_claim_context,
-        )
-
-        ctx = get_claim_context(claim_token=claim_token.strip())
-        if ctx is None:
-            return
-        consumer = get_current_external_api_consumer() or {}
-        caller_id = str(consumer.get("consumer_key") or consumer.get("name") or "")
-        task_id = ""
-        append_claim_read_context(
-            account_id=ctx["account_id"],
-            claim_token=claim_token.strip(),
-            caller_id=caller_id,
-            task_id=task_id,
-            detail=f"read via external API, email={email_addr}",
-        )
-    except Exception:
-        pass
+    return None
 
 
 def audit_external_api_access(

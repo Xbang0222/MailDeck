@@ -20,9 +20,11 @@ import {
   Checkbox,
   Collapse,
   Empty,
+  Grid,
   Input,
   List,
   Menu,
+  Pagination,
   Popconfirm,
   Segmented,
   Select,
@@ -35,13 +37,18 @@ import {
   Typography,
   theme,
 } from 'antd';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import ResizableWorkbench from '@/components/MailboxLayout/ResizableWorkbench';
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import MailboxFolderSwitch, {
   getMailboxFolderLabel,
 } from '@/components/MailboxFolderSwitch';
+import ResizableWorkbench from '@/components/MailboxLayout/ResizableWorkbench';
 import { usePollingSettingsDraft } from '@/hooks/usePollingSettingsDraft';
-import { summarizeDualFolderPull } from '@/utils/mailboxPull';
 import { type AccountItem, fetchAccounts } from '@/services/outlook/accounts';
 import {
   deleteEmails,
@@ -78,11 +85,16 @@ import {
 } from '@/services/outlook/settings';
 import { buildEmailSrcDoc, sortEmailsByNewestFirst } from '@/utils/emailHtml';
 import {
+  buildMailboxAccountQuery,
+  shouldResetMailboxSelection,
+} from '@/utils/mailboxAccounts';
+import {
   loadViewMode,
   type MailboxViewMode,
+  type PanelKey,
   saveViewMode,
 } from '@/utils/mailboxLayout';
-
+import { summarizeDualFolderPull } from '@/utils/mailboxPull';
 
 const PAGE_SIZE = 20;
 
@@ -132,6 +144,8 @@ function syncMailboxUrl(opts: {
 const MailboxPage: React.FC = () => {
   const { message, modal } = App.useApp();
   const { token } = theme.useToken();
+  const screens = Grid.useBreakpoint();
+  const isCompactWorkbench = !screens.xl;
   const intl = useIntl();
   const query = useMailboxQuery();
   const { initialState } = useModel('@@initialState');
@@ -168,7 +182,7 @@ const MailboxPage: React.FC = () => {
   const [listSearch, setListSearch] = useState('');
   const [pollSnap, setPollSnap] = useState<PollSnapshot | undefined>();
   const [allPollSnaps, setAllPollSnaps] = useState<PollSnapshot[]>([]);
-  // 后端「自动轮询」总开关（enable_auto_polling），对齐旧前端 pollEnabled
+  // 后端「自动轮询」总开关（enable_auto_polling）。
   const [autoPollEnabled, setAutoPollEnabled] = useState<boolean>(
     () => getPollSettings().enabled,
   );
@@ -183,6 +197,13 @@ const MailboxPage: React.FC = () => {
     acceptSettings: acceptPollSettings,
   } = usePollingSettingsDraft(getPollSettings(), loadPollSettingsWithFlag);
   const [compactSearch, setCompactSearch] = useState('');
+  const [debouncedAccountSearch, setDebouncedAccountSearch] = useState('');
+  const [accountsPage, setAccountsPage] = useState(1);
+  const [activeWorkbenchPanel, setActiveWorkbenchPanel] =
+    useState<PanelKey>('accounts');
+  const [activeEmailPane, setActiveEmailPane] = useState<'list' | 'detail'>(
+    'list',
+  );
   const [compactSelected, setCompactSelected] = useState<number[]>([]);
   const [pullingEmails, setPullingEmails] = useState<Record<string, boolean>>(
     {},
@@ -197,16 +218,35 @@ const MailboxPage: React.FC = () => {
     refetchOnWindowFocus: false,
   });
 
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedAccountSearch(compactSearch.trim());
+      setAccountsPage(1);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [compactSearch]);
+
+  useEffect(() => {
+    if (isCompactWorkbench && viewMode === 'compact') {
+      setViewMode('standard');
+    }
+  }, [isCompactWorkbench, viewMode]);
+
   const accountsQuery = useQuery({
-    queryKey: ['mailbox-accounts', groupId],
+    queryKey: [
+      'mailbox-accounts',
+      groupId,
+      debouncedAccountSearch,
+      accountsPage,
+    ],
     queryFn: () =>
-      fetchAccounts({
-        page: 1,
-        page_size: 200,
-        group_id: groupId,
-        sort_by: 'refresh_time',
-        sort_order: 'asc',
-      }),
+      fetchAccounts(
+        buildMailboxAccountQuery({
+          groupId,
+          page: accountsPage,
+          search: debouncedAccountSearch,
+        }),
+      ),
     staleTime: 30_000,
     refetchOnWindowFocus: false,
   });
@@ -224,15 +264,7 @@ const MailboxPage: React.FC = () => {
     [accountsQuery.data],
   );
 
-  const filteredCompactAccounts = useMemo(() => {
-    const q = compactSearch.trim().toLowerCase();
-    if (!q) return accounts;
-    return accounts.filter((a) => {
-      const hay =
-        `${a.email || ''} ${a.remark || ''} ${a.group_name || ''}`.toLowerCase();
-      return hay.includes(q);
-    });
-  }, [accounts, compactSearch]);
+  const filteredCompactAccounts = accounts;
 
   useEffect(() => {
     return subscribePoll((snaps) => {
@@ -246,6 +278,42 @@ const MailboxPage: React.FC = () => {
     if (query.folder) setFolder(query.folder);
     if (query.group) setGroupId(query.group);
   }, [query.account, query.folder, query.group]);
+
+  useEffect(() => {
+    if (
+      !shouldResetMailboxSelection({
+        accounts,
+        queryReady: accountsQuery.isSuccess && !accountsQuery.isFetching,
+        search: debouncedAccountSearch,
+        selectedEmail,
+      })
+    ) {
+      return;
+    }
+
+    listRequestIdRef.current += 1;
+    detailRequestIdRef.current += 1;
+    setSelectedEmail(undefined);
+    setEmails([]);
+    setHasMore(false);
+    setListLoading(false);
+    setActiveId(null);
+    setDetail(null);
+    setDetailLoading(false);
+    setSelectedIds([]);
+    setTrusted(false);
+    setActiveWorkbenchPanel('accounts');
+    setActiveEmailPane('list');
+    syncMailboxUrl({ account: undefined, folder, skip: 0, group: groupId });
+  }, [
+    accounts,
+    accountsQuery.isFetching,
+    accountsQuery.isSuccess,
+    debouncedAccountSearch,
+    folder,
+    groupId,
+    selectedEmail,
+  ]);
 
   useEffect(() => {
     if (selectedEmail) return;
@@ -324,7 +392,7 @@ const MailboxPage: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedEmail, folder, viewMode]);
 
-  // 对齐旧前端：开启「自动轮询」后，标准模式选中账号即自动开始监听
+  // 开启「自动轮询」后，标准模式选中账号即自动开始监听。
   useEffect(() => {
     if (!autoPollEnabled || viewMode !== 'standard' || !selectedEmail) return;
     if (isPolling(selectedEmail)) return;
@@ -384,6 +452,7 @@ const MailboxPage: React.FC = () => {
 
   const openDetail = async (item: EmailListItem) => {
     if (!selectedEmail || !item?.id) return;
+    setActiveEmailPane('detail');
     const requestId = ++detailRequestIdRef.current;
     setActiveId(item.id);
     setDetailLoading(true);
@@ -426,6 +495,8 @@ const MailboxPage: React.FC = () => {
     setDetailLoading(false);
     setSelectedIds([]);
     setTrusted(false);
+    setActiveWorkbenchPanel('emails');
+    setActiveEmailPane('list');
     syncMailboxUrl({ account: email, folder, skip: 0, group: groupId });
   };
 
@@ -433,6 +504,8 @@ const MailboxPage: React.FC = () => {
     listRequestIdRef.current += 1;
     detailRequestIdRef.current += 1;
     setGroupId(gid);
+    setCompactSearch('');
+    setDebouncedAccountSearch('');
     setSelectedEmail(undefined);
     setEmails([]);
     setHasMore(false);
@@ -442,6 +515,9 @@ const MailboxPage: React.FC = () => {
     setDetailLoading(false);
     setSelectedIds([]);
     setTrusted(false);
+    setAccountsPage(1);
+    setActiveWorkbenchPanel('accounts');
+    setActiveEmailPane('list');
     syncMailboxUrl({
       account: undefined,
       folder,
@@ -466,6 +542,7 @@ const MailboxPage: React.FC = () => {
     setDetailLoading(false);
     setSelectedIds([]);
     setTrusted(false);
+    setActiveEmailPane('list');
     syncMailboxUrl({
       account: selectedEmail,
       folder: v,
@@ -499,7 +576,7 @@ const MailboxPage: React.FC = () => {
     }
   };
 
-  // 对齐旧前端 copyEmail：优先 Clipboard API，失败回退 textarea + execCommand，
+  // 优先使用 Clipboard API，失败时回退 textarea + execCommand，
   // 覆盖 HTTP 非安全上下文 / 剪贴板权限被拒的场景（否则复制失败连带自动监听不触发）
   const copyText = async (text: string) => {
     try {
@@ -752,14 +829,12 @@ const MailboxPage: React.FC = () => {
     [groups, token.colorTextQuaternary],
   );
 
-  // 复制邮箱地址（对齐旧前端 copyEmail：点击即复制）
+  // 复制邮箱地址；启用自动轮询时同时开始监听新邮件。
   const copyAccountEmail = async (email: string) => {
     if (!email) return;
     const ok = await copyText(email);
     if (ok) {
       message.success('邮箱地址已复制');
-      // 对齐旧前端 email-copied 监听：复制地址通常意味着要去注册，
-      // 开启自动轮询时立即开始监听该账号新邮件（验证码）
       if (autoPollEnabled && accounts.some((a) => a.email === email)) {
         void startPoll(email);
       }
@@ -822,25 +897,39 @@ const MailboxPage: React.FC = () => {
     </Spin>
   );
 
-  // ── 中栏：账号（对齐旧前端账号卡片：完整邮箱可点击复制 + 快捷操作）──
+  // ── 中栏：账号卡片，支持点击复制完整邮箱与快捷操作。──
   const accountsPane = (
-    <div>
-      <div style={{ padding: '0 8px 8px' }}>
+    <div
+      style={{ minHeight: '100%', display: 'flex', flexDirection: 'column' }}
+    >
+      <div style={{ padding: '0 8px 8px', flex: '0 0 auto' }}>
         <Input.Search
-          size="small"
+          size={isCompactWorkbench ? 'middle' : 'small'}
           allowClear
-          placeholder="筛选账号"
-          onSearch={setCompactSearch}
-          onChange={(e) => {
-            if (!e.target.value) setCompactSearch('');
-          }}
+          value={compactSearch}
+          placeholder="全局搜索邮箱、备注或标签"
+          aria-label="全局搜索邮箱账号"
+          onSearch={(value) => setCompactSearch(value)}
+          onChange={(e) => setCompactSearch(e.target.value)}
         />
+        {debouncedAccountSearch ? (
+          <Typography.Text
+            type="secondary"
+            style={{ display: 'block', marginTop: 6, fontSize: 12 }}
+          >
+            正在全部邮箱中搜索，不受当前分组限制
+          </Typography.Text>
+        ) : null}
       </div>
       <Spin spinning={accountsQuery.isLoading}>
         {filteredCompactAccounts.length === 0 ? (
           <Empty
             image={Empty.PRESENTED_IMAGE_SIMPLE}
-            description="当前分组暂无账号"
+            description={
+              debouncedAccountSearch
+                ? '全部邮箱中没有匹配账号'
+                : '当前分组暂无账号'
+            }
             style={{ margin: '24px 0' }}
           />
         ) : (
@@ -879,7 +968,7 @@ const MailboxPage: React.FC = () => {
                       display: 'block',
                     }}
                     onClick={(e) => {
-                      // 点击邮箱文本本身也复制（对齐旧前端），不触发选中
+                      // 点击邮箱文本时只复制，不触发选中。
                       e?.stopPropagation();
                       void copyAccountEmail(account.email);
                     }}
@@ -959,278 +1048,327 @@ const MailboxPage: React.FC = () => {
           </div>
         )}
       </Spin>
+      {(accountsQuery.data?.pagination?.total_pages || 0) > 1 ? (
+        <div
+          style={{
+            marginTop: 'auto',
+            padding: '8px 10px 10px',
+            borderTop: `1px solid ${token.colorBorderSecondary}`,
+          }}
+        >
+          <Pagination
+            simple
+            size="small"
+            current={accountsQuery.data?.pagination?.page || accountsPage}
+            pageSize={accountsQuery.data?.pagination?.page_size || 100}
+            total={accountsQuery.data?.pagination?.total_count || 0}
+            onChange={(page) => setAccountsPage(page)}
+          />
+        </div>
+      ) : null}
     </div>
   );
 
   // ── 右栏：邮件列表 + 详情 ──
-  const emailWorkbench = (
+  const emailListPane = (
     <div
       style={{
-        display: 'grid',
-        gridTemplateColumns: 'minmax(260px, 360px) 1fr',
-        gap: 0,
-        height: '100%',
         minHeight: 0,
+        height: '100%',
+        overflow: 'auto',
+        display: 'flex',
+        flexDirection: 'column',
       }}
     >
       <div
         style={{
-          minHeight: 0,
-          overflow: 'auto',
-          display: 'flex',
-          flexDirection: 'column',
+          padding: '8px 10px',
+          borderBottom: `1px solid ${token.colorBorderSecondary}`,
         }}
       >
-        <div
-          style={{
-            padding: '8px 10px',
-            borderBottom: `1px solid ${token.colorBorderSecondary}`,
-          }}
+        <MailboxFolderSwitch
+          disabled={!selectedEmail}
+          value={folder}
+          onChange={onFolderChange}
+        />
+      </div>
+      <div
+        style={{
+          padding: '8px 10px',
+          borderBottom: '1px solid rgba(5,5,5,0.04)',
+          display: 'flex',
+          gap: 8,
+          flexWrap: 'wrap',
+          alignItems: 'center',
+        }}
+      >
+        <MailOutlined />
+        <Typography.Text strong>邮件列表</Typography.Text>
+        <Tag
+          color={
+            folder === 'junkemail'
+              ? 'warning'
+              : folder === 'deleteditems'
+                ? 'default'
+                : 'processing'
+          }
         >
-          <MailboxFolderSwitch
-            disabled={!selectedEmail}
-            value={folder}
-            onChange={onFolderChange}
-          />
-        </div>
-        <div
-          style={{
-            padding: '8px 10px',
-            borderBottom: '1px solid rgba(5,5,5,0.04)',
-            display: 'flex',
-            gap: 8,
-            flexWrap: 'wrap',
-            alignItems: 'center',
-          }}
-        >
-          <MailOutlined />
-          <Typography.Text strong>邮件列表</Typography.Text>
-          <Tag
-            color={
-              folder === 'junkemail'
-                ? 'warning'
-                : folder === 'deleteditems'
-                  ? 'default'
-                  : 'processing'
-            }
-          >
-            {getMailboxFolderLabel(folder)}
+          {getMailboxFolderLabel(folder)}
+        </Tag>
+        {method ? (
+          <Tag color="default" variant="outlined">
+            {method}
           </Tag>
-          {method ? (
-            <Tag color="default" variant="outlined">
-              {method}
-            </Tag>
-          ) : null}
-          {polling ? <Badge status="processing" text="监听中" /> : null}
-          <Select
-            size="small"
-            style={{ width: 100 }}
-            value={readFilter}
-            options={[
-              { label: '全部', value: 'all' },
-              { label: '未读', value: 'unread' },
-              { label: '已读', value: 'read' },
-            ]}
-            onChange={setReadFilter}
-          />
-          <Input.Search
-            size="small"
-            allowClear
-            placeholder="箱内搜索"
-            style={{ width: 120 }}
-            onSearch={setListSearch}
-            onChange={(e) => {
-              if (!e.target.value) setListSearch('');
-            }}
-          />
-        </div>
-        <div style={{ flex: 1, overflow: 'auto' }}>
-          {!selectedEmail ? (
-            <Empty style={{ margin: 48 }} description="请先选择账号" />
-          ) : (
-            <Spin spinning={listLoading}>
-              {filteredEmails.length === 0 && !listLoading ? (
-                <Empty
-                  style={{ margin: 48 }}
-                  description={
-                    listError
-                      ? '加载失败'
-                      : `${getMailboxFolderLabel(folder)}暂无邮件`
-                  }
-                />
-              ) : (
-                <List
-                  dataSource={filteredEmails}
-                  rowKey={(item) => item.id}
-                  renderItem={(item) => {
-                    const active = item.id === activeId;
-                    const unread = item.is_read === false;
-                    return (
-                      <List.Item
-                        style={{
-                          padding: '10px 12px',
-                          cursor: 'pointer',
-                          background: active ? token.colorPrimaryBg : undefined,
-                        }}
-                        onClick={() => void openDetail(item)}
-                        actions={[
-                          <Checkbox
-                            key="cb"
-                            checked={selectedIds.includes(item.id)}
-                            onClick={(e) => e.stopPropagation()}
-                            onChange={(e) => {
-                              setSelectedIds((prev) =>
-                                e.target.checked
-                                  ? [...prev, item.id]
-                                  : prev.filter((id) => id !== item.id),
-                              );
-                            }}
-                          />,
-                        ]}
-                      >
-                        <List.Item.Meta
-                          title={
-                            <Typography.Text strong={unread} ellipsis>
-                              {item.subject || '无主题'}
+        ) : null}
+        {polling ? <Badge status="processing" text="监听中" /> : null}
+        <Select
+          size="small"
+          style={{ width: 100 }}
+          value={readFilter}
+          options={[
+            { label: '全部', value: 'all' },
+            { label: '未读', value: 'unread' },
+            { label: '已读', value: 'read' },
+          ]}
+          onChange={setReadFilter}
+        />
+        <Input.Search
+          size="small"
+          allowClear
+          placeholder="箱内搜索"
+          style={{ width: 120 }}
+          onSearch={setListSearch}
+          onChange={(e) => {
+            if (!e.target.value) setListSearch('');
+          }}
+        />
+      </div>
+      <div style={{ flex: 1, overflow: 'auto' }}>
+        {!selectedEmail ? (
+          <Empty style={{ margin: 48 }} description="请先选择账号" />
+        ) : (
+          <Spin spinning={listLoading}>
+            {filteredEmails.length === 0 && !listLoading ? (
+              <Empty
+                style={{ margin: 48 }}
+                description={
+                  listError
+                    ? '加载失败'
+                    : `${getMailboxFolderLabel(folder)}暂无邮件`
+                }
+              />
+            ) : (
+              <List
+                dataSource={filteredEmails}
+                rowKey={(item) => item.id}
+                renderItem={(item) => {
+                  const active = item.id === activeId;
+                  const unread = item.is_read === false;
+                  return (
+                    <List.Item
+                      style={{
+                        padding: '10px 12px',
+                        cursor: 'pointer',
+                        background: active ? token.colorPrimaryBg : undefined,
+                      }}
+                      onClick={() => void openDetail(item)}
+                      actions={[
+                        <Checkbox
+                          key="cb"
+                          checked={selectedIds.includes(item.id)}
+                          onClick={(e) => e.stopPropagation()}
+                          onChange={(e) => {
+                            setSelectedIds((prev) =>
+                              e.target.checked
+                                ? [...prev, item.id]
+                                : prev.filter((id) => id !== item.id),
+                            );
+                          }}
+                        />,
+                      ]}
+                    >
+                      <List.Item.Meta
+                        title={
+                          <Typography.Text strong={unread} ellipsis>
+                            {item.subject || '无主题'}
+                          </Typography.Text>
+                        }
+                        description={
+                          <Space
+                            direction="vertical"
+                            size={0}
+                            style={{ width: '100%' }}
+                          >
+                            <Typography.Text type="secondary" ellipsis>
+                              {item.from || '未知发件人'}
                             </Typography.Text>
-                          }
-                          description={
-                            <Space
-                              direction="vertical"
-                              size={0}
-                              style={{ width: '100%' }}
+                            <Typography.Text
+                              type="secondary"
+                              style={{ fontSize: 12 }}
                             >
-                              <Typography.Text type="secondary" ellipsis>
-                                {item.from || '未知发件人'}
-                              </Typography.Text>
-                              <Typography.Text
-                                type="secondary"
-                                style={{ fontSize: 12 }}
-                              >
-                                {formatDate(item.date)}
-                              </Typography.Text>
-                            </Space>
-                          }
-                        />
-                      </List.Item>
+                              {formatDate(item.date)}
+                            </Typography.Text>
+                          </Space>
+                        }
+                      />
+                    </List.Item>
+                  );
+                }}
+              />
+            )}
+            {hasMore ? (
+              <div style={{ padding: 12, textAlign: 'center' }}>
+                <Button
+                  loading={listLoading}
+                  onClick={() =>
+                    void loadEmails({
+                      append: true,
+                      nextSkip: skip + PAGE_SIZE,
+                    })
+                  }
+                >
+                  加载更多
+                </Button>
+              </div>
+            ) : null}
+          </Spin>
+        )}
+      </div>
+    </div>
+  );
+
+  const emailDetailPane = (
+    <div style={{ minHeight: 0, overflow: 'auto', padding: 12 }}>
+      <Spin spinning={detailLoading}>
+        {!detail ? (
+          <Empty
+            image={Empty.PRESENTED_IMAGE_SIMPLE}
+            description="选择一封邮件查看详情"
+            style={{ marginTop: 80 }}
+          />
+        ) : (
+          <Space direction="vertical" size={12} style={{ width: '100%' }}>
+            <Typography.Title level={5} style={{ margin: 0 }}>
+              {detail.subject || '无主题'}
+            </Typography.Title>
+            <Space wrap>
+              <Button
+                type="primary"
+                size="small"
+                icon={<KeyOutlined />}
+                loading={extracting}
+                onClick={() => void onExtractVerification()}
+              >
+                提取并复制验证码
+              </Button>
+              {lastVerification ? (
+                <Button
+                  size="small"
+                  icon={<CopyOutlined />}
+                  onClick={async () => {
+                    const ok = await copyText(lastVerification);
+                    message.success(
+                      ok ? `已复制: ${lastVerification}` : lastVerification,
                     );
                   }}
-                />
-              )}
-              {hasMore ? (
-                <div style={{ padding: 12, textAlign: 'center' }}>
-                  <Button
-                    loading={listLoading}
-                    onClick={() =>
-                      void loadEmails({
-                        append: true,
-                        nextSkip: skip + PAGE_SIZE,
-                      })
-                    }
-                  >
-                    加载更多
-                  </Button>
-                </div>
-              ) : null}
-            </Spin>
-          )}
-        </div>
-      </div>
-
-      <div style={{ minHeight: 0, overflow: 'auto', padding: 12 }}>
-        <Spin spinning={detailLoading}>
-          {!detail ? (
-            <Empty
-              image={Empty.PRESENTED_IMAGE_SIMPLE}
-              description="选择一封邮件查看详情"
-              style={{ marginTop: 80 }}
-            />
-          ) : (
-            <Space direction="vertical" size={12} style={{ width: '100%' }}>
-              <Typography.Title level={5} style={{ margin: 0 }}>
-                {detail.subject || '无主题'}
-              </Typography.Title>
-              <Space wrap>
-                <Button
-                  type="primary"
-                  size="small"
-                  icon={<KeyOutlined />}
-                  loading={extracting}
-                  onClick={() => void onExtractVerification()}
                 >
-                  提取并复制验证码
+                  再次复制
                 </Button>
-                {lastVerification ? (
-                  <Button
-                    size="small"
-                    icon={<CopyOutlined />}
-                    onClick={async () => {
-                      const ok = await copyText(lastVerification);
-                      message.success(
-                        ok ? `已复制: ${lastVerification}` : lastVerification,
-                      );
-                    }}
-                  >
-                    再次复制
-                  </Button>
-                ) : null}
-                <Typography.Text type="secondary">
-                  信任原始 HTML
-                </Typography.Text>
-                <Switch checked={trusted} onChange={onToggleTrust} />
-              </Space>
-              {lastVerification ? (
-                <Alert
-                  type="success"
-                  showIcon
-                  message="最近提取结果"
-                  description={
-                    <Typography.Paragraph copyable style={{ marginBottom: 0 }}>
-                      {lastVerification}
-                    </Typography.Paragraph>
-                  }
-                />
               ) : null}
-              <div>
-                <Typography.Text type="secondary">发件人：</Typography.Text>
-                <Typography.Text>{detail.from || '--'}</Typography.Text>
-              </div>
-              {detail.to ? (
-                <div>
-                  <Typography.Text type="secondary">收件人：</Typography.Text>
-                  <Typography.Text>{detail.to}</Typography.Text>
-                </div>
-              ) : null}
-              <div>
-                <Typography.Text type="secondary">时间：</Typography.Text>
-                <Typography.Text>{formatDate(detail.date)}</Typography.Text>
-              </div>
-              <div
-                style={{
-                  borderTop: '1px solid rgba(0,0,0,0.06)',
-                  paddingTop: 12,
-                }}
-              >
-                <iframe
-                  title="email-body"
-                  sandbox={
-                    trusted
-                      ? 'allow-same-origin allow-popups allow-popups-to-escape-sandbox'
-                      : 'allow-same-origin'
-                  }
-                  srcDoc={bodyHtml}
-                  style={{
-                    width: '100%',
-                    minHeight: 360,
-                    border: 'none',
-                    background: '#fff',
-                  }}
-                />
-              </div>
+              <Typography.Text type="secondary">信任原始 HTML</Typography.Text>
+              <Switch checked={trusted} onChange={onToggleTrust} />
             </Space>
-          )}
-        </Spin>
-      </div>
+            {lastVerification ? (
+              <Alert
+                type="success"
+                showIcon
+                message="最近提取结果"
+                description={
+                  <Typography.Paragraph copyable style={{ marginBottom: 0 }}>
+                    {lastVerification}
+                  </Typography.Paragraph>
+                }
+              />
+            ) : null}
+            <div>
+              <Typography.Text type="secondary">发件人：</Typography.Text>
+              <Typography.Text>{detail.from || '--'}</Typography.Text>
+            </div>
+            {detail.to ? (
+              <div>
+                <Typography.Text type="secondary">收件人：</Typography.Text>
+                <Typography.Text>{detail.to}</Typography.Text>
+              </div>
+            ) : null}
+            <div>
+              <Typography.Text type="secondary">时间：</Typography.Text>
+              <Typography.Text>{formatDate(detail.date)}</Typography.Text>
+            </div>
+            <div
+              style={{
+                borderTop: '1px solid rgba(0,0,0,0.06)',
+                paddingTop: 12,
+              }}
+            >
+              <iframe
+                title="email-body"
+                sandbox={
+                  trusted
+                    ? 'allow-same-origin allow-popups allow-popups-to-escape-sandbox'
+                    : 'allow-same-origin'
+                }
+                srcDoc={bodyHtml}
+                style={{
+                  width: '100%',
+                  minHeight: 360,
+                  border: 'none',
+                  background: '#fff',
+                }}
+              />
+            </div>
+          </Space>
+        )}
+      </Spin>
+    </div>
+  );
+
+  const emailWorkbench = (
+    <div
+      className={
+        isCompactWorkbench ? 'mailbox-email-workbench--compact' : undefined
+      }
+      style={
+        isCompactWorkbench
+          ? undefined
+          : {
+              display: 'grid',
+              gridTemplateColumns: 'minmax(260px, 360px) 1fr',
+              gap: 0,
+              height: '100%',
+              minHeight: 0,
+            }
+      }
+    >
+      {isCompactWorkbench ? (
+        <div className="mailbox-email-workbench__switcher">
+          <Segmented<'list' | 'detail'>
+            block
+            value={activeEmailPane}
+            aria-label="切换邮件列表和详情"
+            options={[
+              { label: '邮件列表', value: 'list' },
+              { label: '邮件详情', value: 'detail', disabled: !activeId },
+            ]}
+            onChange={setActiveEmailPane}
+          />
+        </div>
+      ) : null}
+      {(!isCompactWorkbench || activeEmailPane === 'list') && (
+        <div className="mailbox-email-workbench__pane">{emailListPane}</div>
+      )}
+      {(!isCompactWorkbench || activeEmailPane === 'detail') && (
+        <div className="mailbox-email-workbench__pane">{emailDetailPane}</div>
+      )}
     </div>
   );
 
@@ -1246,7 +1384,7 @@ const MailboxPage: React.FC = () => {
     [groups],
   );
 
-  // ── Compact 列（对齐旧前端 mail-row 横向长条：选择|邮箱|验证码|最新邮件|分组标签|操作）──
+  // ── Compact 横向列：选择｜邮箱｜验证码｜最新邮件｜分组标签｜操作。──
   // 不做 useMemo：列内按钮依赖最新 poll/extract 状态，避免闭包捕获旧值
   const compactColumns: TableProps<AccountItem>['columns'] = [
     {
@@ -1506,31 +1644,33 @@ const MailboxPage: React.FC = () => {
       })}
       extra={
         <Space wrap>
-          <Segmented
-            value={viewMode}
-            onChange={onViewModeChange}
-            options={[
-              {
-                label: (
-                  <Space size={4}>
-                    <ColumnWidthOutlined />
-                    标准三栏
-                  </Space>
-                ),
-                value: 'standard',
-              },
-              {
-                label: (
-                  <Space size={4}>
-                    <AppstoreOutlined />
-                    简洁
-                  </Space>
-                ),
-                value: 'compact',
-              },
-            ]}
-          />
-          {viewMode === 'standard' ? (
+          {!isCompactWorkbench ? (
+            <Segmented
+              value={viewMode}
+              onChange={onViewModeChange}
+              options={[
+                {
+                  label: (
+                    <Space size={4}>
+                      <ColumnWidthOutlined />
+                      标准三栏
+                    </Space>
+                  ),
+                  value: 'standard',
+                },
+                {
+                  label: (
+                    <Space size={4}>
+                      <AppstoreOutlined />
+                      简洁
+                    </Space>
+                  ),
+                  value: 'compact',
+                },
+              ]}
+            />
+          ) : null}
+          {viewMode === 'standard' && !isCompactWorkbench ? (
             <Tooltip title="恢复默认三栏宽度与折叠状态">
               <Button
                 icon={<UnorderedListOutlined />}
@@ -1661,7 +1801,7 @@ const MailboxPage: React.FC = () => {
         />
       ) : null}
 
-      {viewMode === 'compact' ? (
+      {viewMode === 'compact' && !isCompactWorkbench ? (
         compactView
       ) : (
         <ResizableWorkbench
@@ -1670,6 +1810,8 @@ const MailboxPage: React.FC = () => {
           groups={groupsPane}
           accounts={accountsPane}
           emails={emailWorkbench}
+          activePanel={activeWorkbenchPanel}
+          onActivePanelChange={setActiveWorkbenchPanel}
         />
       )}
     </PageContainer>

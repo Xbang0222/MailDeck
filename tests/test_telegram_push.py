@@ -779,7 +779,7 @@ class TestTelegramSettingsAPI(unittest.TestCase):
         _login(client)
         resp = client.get("/api/settings")
         self.assertEqual(resp.status_code, 200)
-        data = resp.get_json()
+        data = resp.get_json()["settings"]
 
         self.assertIn("telegram_bot_token", data)
         self.assertIn("telegram_chat_id", data)
@@ -803,7 +803,7 @@ class TestTelegramSettingsAPI(unittest.TestCase):
         _login(client)
         resp = client.get("/api/settings")
         self.assertEqual(resp.status_code, 200)
-        data = resp.get_json()
+        data = resp.get_json()["settings"]
         self.assertEqual(data.get("telegram_poll_interval"), 7200)
 
     def test_t28_put_settings_saves_telegram_config(self):
@@ -857,9 +857,10 @@ class TestTelegramSettingsAPI(unittest.TestCase):
 
         client = self.app.test_client()
         _login(client)
+        current_mask = client.get("/api/settings").get_json()["settings"]["telegram_bot_token"]
         resp = client.put(
             "/api/settings",
-            json={"telegram_bot_token": "****xxxx"},  # 脱敏占位符
+            json={"telegram_bot_token": current_mask},
             content_type="application/json",
         )
         # 保存不报错
@@ -867,7 +868,7 @@ class TestTelegramSettingsAPI(unittest.TestCase):
 
         with self.app.app_context():
             from outlook_web.repositories.settings import get_setting
-            from outlook_web.security.crypto import decrypt_data, encrypt_data
+            from outlook_web.security.crypto import decrypt_data
 
             stored = get_setting("telegram_bot_token")
             # 解密后应仍为原始值（未被覆盖）

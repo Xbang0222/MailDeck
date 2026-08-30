@@ -1,5 +1,5 @@
 /**
- * OutlookEmail 鉴权服务 —— 对接 Flask session + CSRF。
+ * MailDeck 鉴权服务 —— 对接 Flask session + CSRF。
  * 不走 openapi 生成目录，业务手写维护。
  */
 import { request } from '@umijs/max';
@@ -40,7 +40,7 @@ export type OutlookApiResult<T = unknown> = {
 let csrfTokenCache: string | null = null;
 let csrfRefreshPromise: Promise<string | null> | null = null;
 
-/** 获取 / 刷新 CSRF Token（与旧前端 main.js 行为对齐） */
+/** 获取或刷新 CSRF Token，并复用同一时刻的并发刷新请求。 */
 export async function ensureCsrfToken(force = false): Promise<string | null> {
   if (!force && csrfTokenCache) {
     return csrfTokenCache;

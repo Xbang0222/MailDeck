@@ -3,11 +3,7 @@
 编排 OAuth 授权流程、Token 换取、账号写入等业务操作。
 被 routes/token_tool.py 的 Blueprint 路由直接调用。
 
-业务背景:
-  - PRD: docs/PRD/2026-04-12-OAuth-Token获取工具PRD.md (v1.3)
-  - 收口范围: "兼容账号导入模式" — tenant 固定 consumers, 禁用 client_secret
-
-设计决策 (FD v1.0 §收口说明):
+设计决策:
   - prepare / config / save 接口均拒绝不兼容输入 (client_secret / 非 consumers tenant)
   - save_to_account 使用 test_refresh_token_with_rotation 验证后再写入
   - 回调页 (popup_result.html) 不直接换取 token, 统一走手动粘贴 exchange 接口
@@ -29,7 +25,7 @@ from outlook_web.security.auth import login_required
 from outlook_web.services import graph as graph_service
 from outlook_web.services import oauth_tool as oauth_tool_service
 
-# 兼容模式常量 — 当前仅支持个人 Microsoft 账号导入 (FD 收口说明)
+# 兼容模式常量 — 当前仅支持个人 Microsoft 账号导入。
 COMPATIBLE_TENANT = "consumers"
 LEGACY_GRAPH_SCOPE = "offline_access https://graph.microsoft.com/.default"
 COMPATIBLE_SCOPE = app_config.get_oauth_scope_default()

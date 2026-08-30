@@ -72,10 +72,10 @@ class OverviewSummaryApiTests(OverviewApiBaseTests):
         self.assertEqual(resp.status_code, 200)
 
     def test_get_summary_response_has_required_top_level_keys(self):
-        """A-01 Schema: 响应包含 account_status / pool_snapshot / refresh_health / kpi"""
+        """A-01 Schema: 响应包含 account_status / refresh_health / kpi"""
         resp = self._get(self._URL)
         data = self._assert_json(resp)
-        for key in ("account_status", "pool_snapshot", "refresh_health", "kpi"):
+        for key in ("account_status", "refresh_health", "kpi"):
             self.assertIn(key, data, f"响应缺少顶层键: {key}")
 
     def test_get_summary_values_are_numeric(self):
@@ -154,31 +154,6 @@ class OverviewExternalApiTests(OverviewApiBaseTests):
         resp = self._get(self._URL)
         data = self._assert_json(resp)
         self.assertIsInstance(data.get("daily_series"), list)
-
-
-# ===== A-04: GET /api/overview/pool =====
-
-
-class OverviewPoolApiTests(OverviewApiBaseTests):
-
-    _URL = "/api/overview/pool"
-
-    def test_get_pool_unauthorized_returns_401(self):
-        """A-04 鉴权: 未登录时返回 401"""
-        resp = self.client.get(self._URL)
-        self.assertEqual(resp.status_code, 401)
-
-    def test_get_pool_authed_returns_200(self):
-        """A-04 成功: 已登录时返回 200"""
-        resp = self._get(self._URL)
-        self.assertEqual(resp.status_code, 200)
-
-    def test_get_pool_response_schema(self):
-        """A-04 Schema: 响应包含 kpi / recent_operations / project_top5 / operation_distribution"""
-        resp = self._get(self._URL)
-        data = self._assert_json(resp)
-        for key in ("kpi", "recent_operations", "project_top5", "operation_distribution"):
-            self.assertIn(key, data, f"响应缺少顶层键: {key}")
 
 
 # ===== A-05: GET /api/overview/activity =====

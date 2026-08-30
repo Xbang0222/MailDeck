@@ -4,7 +4,7 @@ import React from 'react';
 import { REPO_URL } from '@/utils/repoUrl';
 
 /**
- * 顶栏 GitHub 仓库链接（对齐旧前端抬头 btn-github）
+ * 顶栏 GitHub 仓库链接。
  */
 const GithubLink: React.FC = () => {
   return (

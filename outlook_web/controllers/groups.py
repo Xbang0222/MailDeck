@@ -15,7 +15,6 @@ from outlook_web.errors import (
 )
 from outlook_web.repositories import accounts as accounts_repo
 from outlook_web.repositories import groups as groups_repo
-from outlook_web.repositories import temp_emails as temp_emails_repo
 from outlook_web.security.auth import (
     consume_export_verify_token,
     get_client_ip,
@@ -52,11 +51,9 @@ def sanitize_input(text: str, max_length: int = 500) -> str:
 @login_required
 def api_get_groups() -> Any:
     """获取所有分组（含各分组邮箱数量，单次 SQL 聚合）"""
-    groups = groups_repo.load_groups_with_account_count()
-    # 临时邮箱分组的数量需要从 temp_emails 表获取
-    temp_group = next((g for g in groups if g["name"] == "临时邮箱"), None)
-    if temp_group is not None:
-        temp_group["account_count"] = temp_emails_repo.get_temp_email_count()
+    groups = [
+        group for group in groups_repo.load_groups_with_account_count() if str(group.get("name") or "").strip() != "临时邮箱"
+    ]
     return jsonify({"success": True, "groups": groups})
 
 

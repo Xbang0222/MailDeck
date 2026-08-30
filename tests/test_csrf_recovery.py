@@ -121,7 +121,7 @@ class CsrfRecoveryTests(unittest.TestCase):
         client = self.app.test_client()
         self._login(client)
 
-        payload = {"external_api_public_mode": False}
+        payload = {"enable_auto_polling": False}
         rejected_response = client.put("/api/settings", json=payload)
         self.assertEqual(rejected_response.status_code, 400)
         rejected_data = rejected_response.get_json()

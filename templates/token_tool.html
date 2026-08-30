@@ -3,9 +3,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Token 获取工具 - OutlookEmailPlus</title>
+    <title>Token 获取工具 - MailDeck</title>
     <link rel="icon" type="image/png" href="/img/ico.png">
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/main.css') }}?v={{ APP_VERSION }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/token_tool.css') }}?v={{ APP_VERSION }}">
     <meta name="csrf-token" content="{{ csrf_token() }}">
 </head>
@@ -33,7 +32,7 @@
                             <a href="https://portal.azure.com/#blade/Microsoft_AAD_RegisteredApps/ApplicationsListBlade" target="_blank" rel="noopener">Azure 门户 → 应用注册</a>，点击「新注册」。
                         </p>
                         <ul>
-                            <li>名称：自定义（如 "OutlookEmailPlus"）</li>
+                            <li>名称：自定义（如 "MailDeck"）</li>
                             <li>受支持的账户类型：选择「<strong>Accounts in any organizational directory and personal Microsoft accounts</strong>」（任意目录 + 个人账号）</li>
                             <li>⚠️ 不要选「仅个人 Microsoft accounts」，否则会触发 AADSTS9002331 错误</li>
                         </ul>
@@ -86,7 +85,7 @@
                 <div class="guide-links">
                     <span>📖 详细教程：</span>
                     <!-- 教程链接占位区 — 在此添加教程链接，格式：<a href="URL" target="_blank" rel="noopener">标题</a> -->
-                    <a href="https://real-caption-6d1.notion.site/OutlooKMailplus-token-344463aed7e680099380dc324ecdf1c9?source=copy_link" target="_blank" rel="noopener">OutlookMailPlus Token 教程</a>
+                    <a href="https://github.com/Xbang0222/MailDeck#readme" target="_blank" rel="noopener">MailDeck 使用说明</a>
                 </div>
             </div>
         </details>
@@ -250,7 +249,6 @@
         </div>
     </dialog>
 
-    <script src="{{ url_for('static', filename='js/i18n.js') }}?v={{ APP_VERSION }}"></script>
     <script src="{{ url_for('static', filename='js/features/token_tool.js') }}?v={{ APP_VERSION }}"></script>
 </body>
 </html>

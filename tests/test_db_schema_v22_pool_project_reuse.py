@@ -163,56 +163,6 @@ class DbSchemaV22PoolProjectReuseTests(unittest.TestCase):
             finally:
                 conn.close()
 
-    def test_init_db_v22_allows_claiming_migrated_long_lived_account(self):
-        with tempfile.TemporaryDirectory(prefix="outlookEmail-v22-") as tmp:
-            db_path = Path(tmp) / "legacy_v21.db"
-            self._seed_legacy_v21_db(db_path)
-
-            from outlook_web.db import create_sqlite_connection, init_db
-            from outlook_web.repositories import pool as pool_repo
-
-            init_db(database_path=str(db_path))
-
-            conn = create_sqlite_connection(str(db_path))
-            try:
-                account = pool_repo.claim_atomic(
-                    conn,
-                    caller_id="migration_bot",
-                    task_id="migration_task_1",
-                    lease_seconds=600,
-                    project_key="project_after_migration",
-                    email_domain="example.com",
-                )
-                self.assertIsNotNone(account)
-                self.assertEqual(account["email"], "legacy_outlook@example.com")
-            finally:
-                conn.close()
-
-    def test_init_db_v22_allows_original_project_to_claim_migrated_account_once(self):
-        with tempfile.TemporaryDirectory(prefix="outlookEmail-v22-") as tmp:
-            db_path = Path(tmp) / "legacy_v21.db"
-            self._seed_legacy_v21_db(db_path)
-
-            from outlook_web.db import create_sqlite_connection, init_db
-            from outlook_web.repositories import pool as pool_repo
-
-            init_db(database_path=str(db_path))
-
-            conn = create_sqlite_connection(str(db_path))
-            try:
-                account = pool_repo.claim_atomic(
-                    conn,
-                    caller_id="legacy_bot",
-                    task_id="migration_task_2",
-                    lease_seconds=600,
-                    project_key="legacy_project",
-                    email_domain="example.com",
-                )
-                self.assertIsNotNone(account)
-                self.assertEqual(account["email"], "legacy_outlook@example.com")
-            finally:
-                conn.close()
-
 
 if __name__ == "__main__":
     unittest.main()

@@ -23,6 +23,8 @@ VERIFICATION_CHANNEL_FIELDS = (
     "imap_old",
 )
 
+_ACTIVE_ACCOUNT_SQL = "LOWER(COALESCE(provider, '')) NOT IN " "('gptmail', 'temp_mail', 'cloudflare_temp_mail')"
+
 
 def _normalize_account_email_domain(email: str) -> str:
     """从邮箱地址提取并规范化域名（小写，去空白）。"""
@@ -110,20 +112,22 @@ def load_accounts(group_id: int = None) -> List[Dict]:
     db = get_db()
     if group_id:
         cursor = db.execute(
-            """
+            f"""
             SELECT a.*, g.name as group_name, g.color as group_color
             FROM accounts a
             LEFT JOIN groups g ON a.group_id = g.id
             WHERE a.group_id = ?
+              AND {_ACTIVE_ACCOUNT_SQL}
             ORDER BY a.created_at DESC
         """,
             (group_id,),
         )
     else:
-        cursor = db.execute("""
+        cursor = db.execute(f"""
             SELECT a.*, g.name as group_name, g.color as group_color
             FROM accounts a
             LEFT JOIN groups g ON a.group_id = g.id
+            WHERE {_ACTIVE_ACCOUNT_SQL}
             ORDER BY a.created_at DESC
         """)
     rows = cursor.fetchall()
@@ -136,7 +140,7 @@ def _build_account_list_where(
     search: str,
     tag_ids: List[int],
 ) -> Tuple[str, List[Any]]:
-    where_clauses: List[str] = []
+    where_clauses: List[str] = [_ACTIVE_ACCOUNT_SQL]
     params: List[Any] = []
 
     if group_id is not None:
@@ -251,7 +255,14 @@ def load_accounts_page(
 def get_account_by_email(email_addr: str) -> Optional[Dict]:
     """根据邮箱地址获取账号（自动解密敏感字段）"""
     db = get_db()
-    cursor = db.execute("SELECT * FROM accounts WHERE email = ?", (email_addr,))
+    cursor = db.execute(
+        f"""
+        SELECT * FROM accounts
+        WHERE email = ?
+          AND {_ACTIVE_ACCOUNT_SQL}
+        """,
+        (email_addr,),
+    )
     row = cursor.fetchone()
     if not row:
         return None
@@ -262,15 +273,62 @@ def get_account_by_email(email_addr: str) -> Optional[Dict]:
     return account
 
 
+def find_account_identity_by_email(
+    email_addr: str,
+    *,
+    db: Optional[sqlite3.Connection] = None,
+    case_insensitive: bool = False,
+) -> Optional[Dict[str, Any]]:
+    """按邮箱查找去重所需的最小账号身份，不解密任何凭据。"""
+    connection = db or get_db()
+    if case_insensitive:
+        row = connection.execute(
+            """
+            SELECT id, account_type, provider
+            FROM accounts
+            WHERE LOWER(email) = LOWER(?)
+            LIMIT 1
+            """,
+            (email_addr,),
+        ).fetchone()
+    else:
+        row = connection.execute(
+            """
+            SELECT id, account_type, provider
+            FROM accounts
+            WHERE email = ?
+            LIMIT 1
+            """,
+            (email_addr,),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def find_account_id_by_email(
+    email_addr: str,
+    *,
+    db: Optional[sqlite3.Connection] = None,
+    case_insensitive: bool = False,
+) -> Optional[int]:
+    """按邮箱查找账号 ID；导入去重可选择大小写不敏感匹配。"""
+    identity = find_account_identity_by_email(
+        email_addr,
+        db=db,
+        case_insensitive=case_insensitive,
+    )
+    return int(identity["id"]) if identity else None
+
+
 def get_account_by_id(account_id: int) -> Optional[Dict]:
     """根据 ID 获取账号（含 group_name/group_color，自动解密敏感字段）"""
     db = get_db()
     cursor = db.execute(
-        """
+        f"""
         SELECT a.*, g.name as group_name, g.color as group_color
         FROM accounts a
         LEFT JOIN groups g ON a.group_id = g.id
         WHERE a.id = ?
+          AND {_ACTIVE_ACCOUNT_SQL}
     """,
         (account_id,),
     )
@@ -394,7 +452,6 @@ def add_account(
     imap_host: str = "",
     imap_port: int = 993,
     imap_password: str = "",
-    add_to_pool: bool = False,
     db: Optional[sqlite3.Connection] = None,
     commit: bool = True,
 ) -> bool:
@@ -419,7 +476,6 @@ def add_account(
         encrypted_password = encrypt_data(password) if password else password
         encrypted_refresh_token = encrypt_data(refresh_token) if refresh_token else refresh_token
         encrypted_imap_password = encrypt_data(imap_password) if imap_password else imap_password
-        initial_pool_status = "available" if add_to_pool else None
         email_domain = _normalize_account_email_domain(email_addr)
 
         db.execute(
@@ -427,9 +483,9 @@ def add_account(
             INSERT INTO accounts (
                 email, password, client_id, refresh_token,
                 account_type, provider, imap_host, imap_port, imap_password,
-                group_id, remark, pool_status, email_domain
+                group_id, remark, email_domain
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
             (
                 email_addr,
@@ -443,7 +499,6 @@ def add_account(
                 encrypted_imap_password,
                 group_id,
                 remark,
-                initial_pool_status,
                 email_domain,
             ),
         )
@@ -453,6 +508,10 @@ def add_account(
     except sqlite3.IntegrityError:
         return False
     except Exception:
+        # 批量导入由上层统一管理事务；此时不能吞掉存储异常，
+        # 否则前面已写入的账号可能被误判为可提交。
+        if not commit:
+            raise
         return False
 
 
@@ -580,7 +639,13 @@ def delete_account_by_email(email_addr: str) -> bool:
         return False
 
 
-def update_account_credentials(account_id: int, **fields) -> bool:
+def update_account_credentials(
+    account_id: int,
+    *,
+    db: Optional[sqlite3.Connection] = None,
+    commit: bool = True,
+    **fields,
+) -> bool:
     """仅更新账号的凭据相关字段（用于覆盖导入场景），敏感字段自动加密。"""
     allowed = {
         "password",
@@ -603,17 +668,22 @@ def update_account_credentials(account_id: int, **fields) -> bool:
         if key in updates and updates[key]:
             updates[key] = encrypt_data(updates[key])
 
-    db = get_db()
+    connection = db or get_db()
     try:
         set_clause = ", ".join(f"{k} = ?" for k in updates)
         values = list(updates.values()) + [account_id]
-        db.execute(
+        cursor = connection.execute(
             f"UPDATE accounts SET {set_clause}, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
             values,
         )
-        db.commit()
-        return True
+        if commit:
+            connection.commit()
+        return cursor.rowcount > 0
     except Exception:
+        # commit=False 表示调用方负责整批提交或回滚。
+        # 将数据库/加密等非预期异常交给事务边界处理。
+        if not commit:
+            raise
         return False
 
 

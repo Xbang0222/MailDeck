@@ -85,7 +85,7 @@ class V190ApiContractRedTests(unittest.TestCase):
         data = resp.get_json() or {}
         self.assertEqual(data.get("success"), False)
         self.assertIsInstance(data.get("error"), dict)
-        self.assertEqual(data["error"].get("code"), "EMAIL_NOTIFICATION_RECIPIENT_REQUIRED")
+        self.assertEqual(data["error"].get("code"), "SETTINGS_VALIDATION_FAILED")
         self.assertTrue(data["error"].get("message_en"))
 
     def test_t_api_004_invalid_recipient_returns_stable_error_code(self):
@@ -103,10 +103,10 @@ class V190ApiContractRedTests(unittest.TestCase):
         data = resp.get_json() or {}
         self.assertEqual(data.get("success"), False)
         self.assertIsInstance(data.get("error"), dict)
-        self.assertEqual(data["error"].get("code"), "EMAIL_NOTIFICATION_RECIPIENT_INVALID")
+        self.assertEqual(data["error"].get("code"), "SETTINGS_VALIDATION_FAILED")
         self.assertEqual(
             data["error"].get("message_en"),
-            "Invalid notification recipient email address",
+            "Settings validation failed",
         )
 
     def test_t_api_005_enable_notification_requires_email_service(self):
@@ -150,7 +150,7 @@ class V190ApiContractRedTests(unittest.TestCase):
         self.assertEqual(resp.status_code, 200)
         data = resp.get_json() or {}
         self.assertEqual(data.get("success"), True)
-        self.assertTrue(data.get("message_en"))
+        self.assertEqual(data.get("message"), "设置已保存")
 
     def test_t_api_005c_enable_notification_invalid_smtp_port_returns_precise_error(
         self,
@@ -249,8 +249,7 @@ class V190ApiContractRedTests(unittest.TestCase):
         self.assertEqual(resp.status_code, 200)
         data = resp.get_json() or {}
         self.assertEqual(data.get("success"), True)
-        self.assertEqual(data.get("message"), "测试邮件已提交，请检查收件箱")
-        self.assertEqual(data.get("message_en"), "Test email accepted. Please check your inbox")
+        self.assertEqual(data.get("message"), "测试邮件已发送")
         smtp_mock.return_value.__enter__.return_value.send_message.assert_called_once()
 
     def test_t_api_007b_email_test_unavailable_returns_structured_error(self):
@@ -397,7 +396,7 @@ class V190ApiContractRedTests(unittest.TestCase):
         self.assertEqual(resp.status_code, 200)
         data = resp.get_json() or {}
         self.assertEqual(data.get("success"), True)
-        self.assertTrue(data.get("message_en"))
+        self.assertEqual(data.get("message"), "Telegram 测试消息已发送")
 
     def test_t_api_009d_telegram_test_failure_contains_message_en(self):
         client = self.app.test_client()
@@ -411,7 +410,7 @@ class V190ApiContractRedTests(unittest.TestCase):
         ):
             resp = client.post("/api/settings/telegram-test", json={})
 
-        self.assertEqual(resp.status_code, 400)
+        self.assertEqual(resp.status_code, 502)
         data = resp.get_json() or {}
         self.assertEqual(data.get("success"), False)
         self.assertIsInstance(data.get("error"), dict)

@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from flask import abort, g, jsonify, redirect, render_template, request, send_from_directory, session, url_for
+from flask import abort, g, jsonify, redirect, request, send_from_directory, session, url_for
 
 from outlook_web import spa as spa_support
 from outlook_web.errors import build_error_payload
@@ -99,10 +99,10 @@ def login() -> Any:
             )
             return jsonify({"success": False, "error": error_payload}), 500
 
-    # GET 请求返回登录页面（SPA 模式下由前端路由处理）
+    # GET 请求只返回 MailDeck SPA；旧版模板已下线。
     if spa_support.spa_enabled():
         return spa_support.send_spa_index()
-    return render_template("login.html")
+    abort(503, description="MailDeck SPA build is unavailable")
 
 
 def logout() -> Any:
@@ -155,7 +155,7 @@ def api_current_user() -> Any:
                 "userid": "admin",
                 "access": "admin",
                 "avatar": "/img/ico.png",
-                "title": "Outlook 邮件管理",
+                "title": "MailDeck",
             },
         }
     )
@@ -198,7 +198,7 @@ def index() -> Any:
     """主页"""
     if spa_support.spa_enabled():
         return spa_support.send_spa_index()
-    return render_template("index.html")
+    abort(503, description="MailDeck SPA build is unavailable")
 
 
 def get_csrf_token() -> Any:

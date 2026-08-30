@@ -751,7 +751,7 @@ class OAuthToolApiConfigTests(OAuthToolTestBase):
             self.assertEqual(load_resp.get_json().get("data", {}).get("client_secret"), "")
             self.assertEqual(load_resp.get_json().get("data", {}).get("tenant"), "consumers")
 
-    def test_config_load_migrates_legacy_graph_scope_to_imap_default(self):
+    def test_config_load_migrates_legacy_graph_scope_to_explicit_graph_default(self):
         with self.app.app_context():
             from outlook_web.repositories import settings as settings_repo
 
@@ -766,7 +766,9 @@ class OAuthToolApiConfigTests(OAuthToolTestBase):
             self.assertEqual(load_resp.status_code, 200)
             self.assertEqual(
                 load_resp.get_json().get("data", {}).get("scope"),
-                "offline_access https://outlook.office.com/IMAP.AccessAsUser.All",
+                "offline_access openid profile "
+                "https://graph.microsoft.com/Mail.Read "
+                "https://graph.microsoft.com/User.Read",
             )
 
     @patch.dict("os.environ", {"OAUTH_CLIENT_ID": "env-cid-123"}, clear=False)
@@ -778,14 +780,16 @@ class OAuthToolApiConfigTests(OAuthToolTestBase):
             self.assertEqual(load_resp.get_json().get("data", {}).get("client_id"), "env-cid-123")
             self.assertEqual(load_resp.get_json().get("data", {}).get("tenant"), "consumers")
 
-    def test_config_defaults_to_imap_compat_scope(self):
+    def test_config_defaults_to_graph_read_scope(self):
         with self.app.test_client() as client:
             self._login(client)
             load_resp = client.get("/api/token-tool/config")
             self.assertEqual(load_resp.status_code, 200)
             self.assertEqual(
                 load_resp.get_json().get("data", {}).get("scope"),
-                "offline_access https://outlook.office.com/IMAP.AccessAsUser.All",
+                "offline_access openid profile "
+                "https://graph.microsoft.com/Mail.Read "
+                "https://graph.microsoft.com/User.Read",
             )
 
     def test_config_requires_login(self):
@@ -875,7 +879,7 @@ class OAuthToolApiSaveTests(OAuthToolTestBase):
             self.assertIn("Token 验证失败", resp.get_json().get("message", ""))
 
     @patch("outlook_web.services.graph.test_refresh_token_with_rotation")
-    def test_save_uses_consumers_and_imap_scope_for_validation(self, mock_test_rt):
+    def test_save_uses_consumers_and_graph_scope_for_validation(self, mock_test_rt):
         mock_test_rt.return_value = (True, None, None)
         with self.app.test_client() as client:
             self._login(client)
@@ -894,7 +898,7 @@ class OAuthToolApiSaveTests(OAuthToolTestBase):
         self.assertEqual(kwargs.get("tenant"), "consumers")
         self.assertEqual(
             kwargs.get("scope"),
-            "offline_access https://outlook.office.com/IMAP.AccessAsUser.All",
+            "offline_access openid profile " "https://graph.microsoft.com/Mail.Read " "https://graph.microsoft.com/User.Read",
         )
 
     @patch("outlook_web.services.graph.test_refresh_token_with_rotation")

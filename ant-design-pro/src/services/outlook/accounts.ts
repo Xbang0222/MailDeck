@@ -90,6 +90,77 @@ export async function createAccount(body: Record<string, any>) {
   });
 }
 
+export type StructuredImportAccount = {
+  email: string;
+  password: string;
+  client_id: string;
+  refresh_token: string;
+};
+
+export type AccountImportDuplicateStrategy = 'skip' | 'overwrite';
+
+export type StructuredAccountImportPayload = {
+  accounts: StructuredImportAccount[];
+  group_id?: number;
+  duplicate_strategy: AccountImportDuplicateStrategy;
+};
+
+export type AccountImportItemStatus =
+  | 'imported'
+  | 'overwritten'
+  | 'skipped'
+  | 'failed';
+
+export type AccountImportItemResult = {
+  index: number;
+  email?: string;
+  status: AccountImportItemStatus;
+  error?: string;
+};
+
+export type StructuredAccountImportSummary = {
+  mode: 'structured' | 'text' | string;
+  group_id?: number | null;
+  total?: number;
+  total_lines?: number;
+  imported?: number;
+  overwritten?: number;
+  skipped?: number;
+  failed?: number;
+  duplicate_strategy?: AccountImportDuplicateStrategy;
+};
+
+export type AccountImportLineError = {
+  index?: number;
+  line?: number;
+  email?: string;
+  error: string;
+};
+
+export type StructuredAccountImportResponse = {
+  success: boolean;
+  message?: string;
+  message_en?: string;
+  summary?: StructuredAccountImportSummary;
+  results?: AccountImportItemResult[];
+  errors?: AccountImportLineError[];
+  error?: string | Record<string, any>;
+};
+
+/**
+ * Microsoft 账号结构化导入。继续复用 POST /api/accounts，避免把凭据重新
+ * 拼成分隔文本；group_id 省略时由后端放入真实默认分组。
+ */
+export async function importStructuredAccounts(
+  body: StructuredAccountImportPayload,
+) {
+  return outlookRequest<StructuredAccountImportResponse>('/api/accounts', {
+    method: 'POST',
+    data: body,
+    skipErrorHandler: true,
+  });
+}
+
 export async function fetchAccount(accountId: number) {
   return outlookRequest<{
     success: boolean;

@@ -1,44 +1,42 @@
 # syntax=docker/dockerfile:1
 #
-# 默认镜像（新前端 SPA 模式）
-# =====================================================================
-# 本文件构建「新前端」版本：先构建 ant-design-pro（Ant Design Pro + Umi Max）
-# 静态产物，再与 Flask 后端一起打包，SPA_ENABLED=true 由 Flask 直接托管前端。
-# 如需「旧前端」镜像（无 Node 构建、templates/static 旧界面），使用：
-#   docker build -f Dockerfile.legacy -t outlook-email-plus-legacy .
-# =====================================================================
+# 先构建响应式 SPA，再与 Flask 后端一起打包。Node.js 不进入运行镜像。
 
 FROM node:22-bookworm-slim AS frontend
 WORKDIR /frontend
 
 COPY ant-design-pro/ ./
 ENV HUSKY=0 CI=true
-RUN npm install --no-audit --no-fund --include=dev
+RUN npm ci --ignore-scripts --no-audit --no-fund
 ENV NODE_ENV=production
-RUN npm run build
+RUN npx max setup && npm run build
 
 FROM python:3.11-slim
 
 WORKDIR /app
 
+ARG BUILD_SHA=unknown
+ARG BUILD_BRANCH=unknown
+ARG BUILD_TIME=unknown
+
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1 \
+    BUILD_SHA=${BUILD_SHA} \
+    BUILD_BRANCH=${BUILD_BRANCH} \
+    BUILD_TIME=${BUILD_TIME} \
     GUNICORN_WORKERS=1 \
     GUNICORN_THREADS=8 \
-    GUNICORN_TIMEOUT=120 \
-    SPA_ENABLED=true
+    GUNICORN_TIMEOUT=120
 
 COPY requirements.txt .
-RUN pip install --upgrade pip -i https://pypi.tuna.tsinghua.edu.cn/simple && \
-    pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple && \
-    pip install gunicorn -i https://pypi.tuna.tsinghua.edu.cn/simple
+RUN pip install --upgrade pip && \
+    pip install -r requirements.txt
 
 COPY . .
 COPY --from=frontend /frontend/dist /app/ant-design-pro/dist
 
-RUN mkdir -p /app/data && chmod +x /app/scripts/start-gunicorn.sh && \
-    if [ -f /app/.build-info ]; then cp /app/.build-info /app/.build_info_copy; fi
+RUN mkdir -p /app/data && chmod +x /app/scripts/start-gunicorn.sh
 
 EXPOSE 5000
 

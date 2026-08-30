@@ -11,16 +11,10 @@ import {
   TagsOutlined,
 } from '@ant-design/icons';
 import {
-  ModalForm,
-  PageContainer,
-  ProFormDigit,
-  ProFormSelect,
-  ProFormSwitch,
-  ProFormText,
-  ProFormTextArea,
-  ProTable,
   type ActionType,
+  PageContainer,
   type ProColumns,
+  ProTable,
 } from '@ant-design/pro-components';
 import { useQuery } from '@tanstack/react-query';
 import { useIntl } from '@umijs/max';
@@ -40,33 +34,31 @@ import {
 } from 'antd';
 import React, { useMemo, useRef, useState } from 'react';
 import {
+  type AccountItem,
   batchDeleteAccounts,
   batchNotificationToggle,
   batchUpdateAccountGroup,
   batchUpdateAccountStatus,
-  createAccount,
   deleteAccount,
   downloadBlob,
   exportSelectedGroups,
   fetchAccount,
   fetchAccounts,
-  fetchProviders,
   pickAccountErrorMessage,
+  type RefreshAllEvent,
+  type RefreshSelectedEvent,
   refreshAllAccounts,
   refreshSelectedAccounts,
   toggleAccountTelegram,
   updateAccount,
   verifyExportPassword,
-  type AccountItem,
-  type RefreshAllEvent,
-  type RefreshSelectedEvent,
 } from '@/services/outlook/accounts';
+import { extractEmailVerification } from '@/services/outlook/emails';
 import {
   fetchGroups,
-  isTempMailboxGroup,
   type GroupItem,
+  isTempMailboxGroup,
 } from '@/services/outlook/groups';
-import { extractEmailVerification } from '@/services/outlook/emails';
 import {
   batchManageAccountTags,
   createTag,
@@ -80,6 +72,7 @@ import {
   accountStatusLabel,
   refreshStatusLabel,
 } from '@/utils/statusLabels';
+import ImportAccountsModal from './components/ImportAccountsModal';
 
 const statusColor = (status?: string) => {
   const s = String(status || '').toLowerCase();
@@ -94,11 +87,13 @@ const normalizeTags = (
   tags?: Array<{ id?: number; name?: string; color?: string } | string>,
 ): TagItem[] =>
   (tags || []).map((t) =>
-    typeof t === 'string' ? { id: 0, name: t } : {
-      id: Number(t.id || 0),
-      name: String(t.name || ''),
-      color: t.color,
-    },
+    typeof t === 'string'
+      ? { id: 0, name: t }
+      : {
+          id: Number(t.id || 0),
+          name: String(t.name || ''),
+          color: t.color,
+        },
   );
 
 const AccountsPage: React.FC = () => {
@@ -111,7 +106,6 @@ const AccountsPage: React.FC = () => {
   const [editAccountType, setEditAccountType] = useState<string>('outlook');
   const [editLoading, setEditLoading] = useState(false);
   const [editForm] = Form.useForm();
-  const [importProvider, setImportProvider] = useState<string>('outlook');
   const [selectedRows, setSelectedRows] = useState<AccountItem[]>([]);
   const [exportOpen, setExportOpen] = useState(false);
   const [exportGroupIds, setExportGroupIds] = useState<number[]>([]);
@@ -135,10 +129,6 @@ const AccountsPage: React.FC = () => {
   const groupsQuery = useQuery({
     queryKey: ['groups'],
     queryFn: fetchGroups,
-  });
-  const providersQuery = useQuery({
-    queryKey: ['providers'],
-    queryFn: fetchProviders,
   });
   const tagsQuery = useQuery({
     queryKey: ['tags'],
@@ -171,21 +161,6 @@ const AccountsPage: React.FC = () => {
       })),
     [normalGroups],
   );
-
-  const providerOptions = useMemo(() => {
-    const list = providersQuery.data?.providers || [];
-    if (!list.length) {
-      return [
-        { label: 'Outlook', value: 'outlook' },
-        { label: '智能识别（混合导入）', value: 'auto' },
-        { label: '自定义 IMAP', value: 'custom' },
-      ];
-    }
-    return list.map((p) => ({
-      label: p.label || p.key,
-      value: p.key,
-    }));
-  }, [providersQuery.data]);
 
   const openEdit = async (row: AccountItem) => {
     setEditing(row);
@@ -383,7 +358,13 @@ const AccountsPage: React.FC = () => {
                     onClick: () => void onToggleRowTag(row, t),
                   };
                 })
-              : [{ key: 'empty', label: '暂无标签，请先在标签管理中新建', disabled: true }],
+              : [
+                  {
+                    key: 'empty',
+                    label: '暂无标签，请先在标签管理中新建',
+                    disabled: true,
+                  },
+                ],
           }}
         >
           <Button type="link" icon={<TagsOutlined />}>
@@ -429,7 +410,9 @@ const AccountsPage: React.FC = () => {
 
   const onToggleStatus = async (row: AccountItem) => {
     const next =
-      String(row.status || '').toLowerCase() === 'active' ? 'inactive' : 'active';
+      String(row.status || '').toLowerCase() === 'active'
+        ? 'inactive'
+        : 'active';
     try {
       const res = await batchUpdateAccountStatus([row.id], next);
       if (res?.success === false) {
@@ -574,10 +557,7 @@ const AccountsPage: React.FC = () => {
     }
   };
 
-  const runBatch = async (
-    title: string,
-    runner: () => Promise<void>,
-  ) => {
+  const runBatch = async (title: string, runner: () => Promise<void>) => {
     if (!selectedIds.length) {
       message.warning('请先勾选账号');
       return;
@@ -745,12 +725,9 @@ const AccountsPage: React.FC = () => {
           <Button
             type="primary"
             icon={<PlusOutlined />}
-            onClick={() => {
-              setImportProvider('outlook');
-              setImportOpen(true);
-            }}
+            onClick={() => setImportOpen(true)}
           >
-            添加账号
+            导入邮箱
           </Button>
         </Space>
       }
@@ -950,15 +927,18 @@ const AccountsPage: React.FC = () => {
               size="small"
               danger
               onClick={() =>
-                void runBatch(`确认删除选中的 ${selectedIds.length} 个账号？`, async () => {
-                  const res = await batchDeleteAccounts(selectedIds);
-                  if (res?.success === false) {
-                    throw new Error(
-                      pickAccountErrorMessage(res, '批量删除失败'),
-                    );
-                  }
-                  message.success(res.message || '已删除');
-                })
+                void runBatch(
+                  `确认删除选中的 ${selectedIds.length} 个账号？`,
+                  async () => {
+                    const res = await batchDeleteAccounts(selectedIds);
+                    if (res?.success === false) {
+                      throw new Error(
+                        pickAccountErrorMessage(res, '批量删除失败'),
+                      );
+                    }
+                    message.success(res.message || '已删除');
+                  },
+                )
               }
             >
               批量删除
@@ -972,7 +952,7 @@ const AccountsPage: React.FC = () => {
               key="group"
               allowClear
               placeholder="按分组筛选"
-              style={{ width: 220 }}
+              style={{ width: 'clamp(160px, 22vw, 220px)' }}
               options={groupOptions}
               loading={groupsQuery.isLoading}
               value={groupId}
@@ -1019,157 +999,14 @@ const AccountsPage: React.FC = () => {
         }}
       />
 
-      <ModalForm
-        title="添加 / 导入账号"
+      <ImportAccountsModal
         open={importOpen}
-        modalProps={{
-          destroyOnHidden: true,
-          onCancel: () => setImportOpen(false),
-        }}
+        initialGroupId={groupId}
+        groupOptions={groupOptions}
+        groupsLoading={groupsQuery.isLoading}
         onOpenChange={setImportOpen}
-        initialValues={{
-          provider: 'outlook',
-          group_id: groupId,
-          add_to_pool: false,
-          duplicate_strategy: 'skip',
-          imap_port: 993,
-        }}
-        onValuesChange={(changed) => {
-          if (Object.hasOwn(changed, 'provider')) {
-            setImportProvider(String(changed.provider || 'outlook'));
-          }
-        }}
-        onFinish={async (values) => {
-          try {
-            const provider = String(values.provider || 'outlook').toLowerCase();
-            const payload: Record<string, any> = {
-              account_string: String(values.account_string || '').trim(),
-              add_to_pool: !!values.add_to_pool,
-            };
-            if (!payload.account_string) {
-              message.error('请输入账号信息');
-              return false;
-            }
-            if (provider === 'auto') {
-              payload.provider = 'auto';
-              payload.group_id = null;
-              payload.duplicate_strategy = values.duplicate_strategy || 'skip';
-              if (values.imap_host) {
-                payload.imap_host = values.imap_host;
-                payload.imap_port = values.imap_port || 993;
-              }
-            } else {
-              payload.provider = provider;
-              payload.group_id = values.group_id;
-              if (provider === 'custom') {
-                if (values.imap_host) {
-                  payload.imap_host = values.imap_host;
-                  payload.imap_port = values.imap_port || 993;
-                }
-              } else if (provider !== 'outlook' && values.imap_host) {
-                payload.imap_host = values.imap_host;
-                payload.imap_port = values.imap_port || 993;
-              }
-            }
-
-            const res = await createAccount(payload);
-            if (res?.success === false) {
-              message.error(pickAccountErrorMessage(res, '导入失败'));
-              return false;
-            }
-            let msg = res.message || '导入成功';
-            const summary = res.summary;
-            if (summary?.mode === 'auto' && summary.by_provider) {
-              const parts = Object.entries(summary.by_provider as Record<string, any>)
-                .map(([prov, stats]) => {
-                  const s = stats || {};
-                  return `${prov}: 成功 ${s.imported || 0}${
-                    s.skipped ? `, 跳过 ${s.skipped}` : ''
-                  }${s.failed ? `, 失败 ${s.failed}` : ''}`;
-                })
-                .join('；');
-              if (parts) msg = `${msg}（${parts}）`;
-            }
-            message.success(msg);
-            actionRef.current?.reload();
-            return true;
-          } catch (error: any) {
-            message.error(
-              pickAccountErrorMessage(
-                error?.response?.data,
-                error?.message || '导入失败',
-              ),
-            );
-            return false;
-          }
-        }}
-      >
-        <ProFormSelect
-          name="provider"
-          label="提供商"
-          options={providerOptions}
-          rules={[{ required: true, message: '请选择提供商' }]}
-          fieldProps={{ loading: providersQuery.isLoading }}
-        />
-        {importProvider !== 'auto' ? (
-          <ProFormSelect
-            name="group_id"
-            label="目标分组"
-            options={groupOptions}
-            rules={[{ required: true, message: '请选择分组' }]}
-            fieldProps={{ loading: groupsQuery.isLoading }}
-          />
-        ) : (
-          <ProFormSelect
-            name="duplicate_strategy"
-            label="重复账号策略"
-            options={[
-              { label: '跳过', value: 'skip' },
-              { label: '覆盖', value: 'overwrite' },
-            ]}
-          />
-        )}
-        <ProFormTextArea
-          name="account_string"
-          label="账号文本"
-          placeholder={
-            importProvider === 'outlook'
-              ? '每行一个：邮箱----密码----client_id----refresh_token'
-              : importProvider === 'auto'
-                ? '支持混合格式，每行一个账号…\nOutlook: 邮箱----密码----client_id----refresh_token\nIMAP: 邮箱----授权码----provider\n临时邮箱: 仅邮箱地址'
-                : '每行一个：邮箱----IMAP授权码/应用密码'
-          }
-          rules={[{ required: true, message: '请输入账号信息' }]}
-          fieldProps={{ rows: 8 }}
-        />
-        {(importProvider === 'custom' ||
-          importProvider === 'auto' ||
-          (importProvider !== 'outlook' && importProvider !== 'auto')) && (
-          <>
-            <ProFormText
-              name="imap_host"
-              label={
-                importProvider === 'auto'
-                  ? '备用 IMAP 主机（可选）'
-                  : 'IMAP 主机'
-              }
-              placeholder={
-                importProvider === 'custom'
-                  ? '必填，或在文本每行内嵌主机/端口'
-                  : '可选'
-              }
-            />
-            <ProFormDigit
-              name="imap_port"
-              label="IMAP 端口"
-              min={1}
-              max={65535}
-              fieldProps={{ precision: 0 }}
-            />
-          </>
-        )}
-        <ProFormSwitch name="add_to_pool" label="同时加入邮箱池" />
-      </ModalForm>
+        onImported={() => actionRef.current?.reload()}
+      />
 
       <Modal
         title={`编辑账号 · ${editing?.email || ''}`}

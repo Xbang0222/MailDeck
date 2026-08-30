@@ -33,7 +33,7 @@ def _channel_label(channel: str) -> str:
         "graph_junk": "Graph Junk",
         "imap_new": "IMAP New",
         "imap_old": "IMAP Old",
-        "temp_mail": "Temp Mail",
+        "temp_mail": "历史记录",
         "ai_fallback": "AI Fallback",
         "graph_delta": "Graph",
         "imap_ssl": "IMAP",
@@ -45,7 +45,7 @@ def _action_group(action: str) -> str:
     if text.startswith("external_") or "external" in text:
         return "external_api"
     if text in {"claim", "complete", "release", "expire", "read"} or "pool" in text:
-        return "pool_op"
+        return "legacy"
     if "setting" in text or "config" in text:
         return "settings"
     if "account" in text or "group" in text or "tag" in text:
@@ -54,7 +54,7 @@ def _action_group(action: str) -> str:
 
 
 def get_overview_summary(conn: sqlite3.Connection | None = None) -> Dict[str, Any]:
-    # 概览大盘入口：聚合账号状态、邮箱池快照、刷新健康度、今日 KPI，供前端 dashboard 一次性加载
+    # 概览入口：聚合账号状态、刷新健康度和今日收件摘要。
     db = _db(conn)
 
     account_rows = db.execute("""
@@ -81,37 +81,6 @@ def get_overview_summary(conn: sqlite3.Connection | None = None) -> Dict[str, An
             account_status["pending_refresh"] += count
         elif status in {"error", "failed"}:
             account_status["error"] += count
-
-    pool_rows = db.execute("""
-        SELECT COALESCE(pool_status, '') AS pool_status, COUNT(*) AS cnt
-        FROM accounts
-        WHERE pool_status IS NOT NULL
-        GROUP BY COALESCE(pool_status, '')
-        """).fetchall()
-    pool_snapshot = {
-        "available": 0,
-        "in_use": 0,
-        "cooldown": 0,
-        "used": 0,
-        "disabled": 0,
-        "total": 0,
-        "usage_rate": 0.0,
-    }
-    for row in pool_rows:
-        status = str(row["pool_status"] or "").strip().lower()
-        count = int(row["cnt"] or 0)
-        pool_snapshot["total"] += count
-        if status == "available":
-            pool_snapshot["available"] += count
-        elif status == "claimed":
-            pool_snapshot["in_use"] += count
-        elif status == "cooldown":
-            pool_snapshot["cooldown"] += count
-        elif status == "used":
-            pool_snapshot["used"] += count
-        elif status in {"frozen", "retired"}:
-            pool_snapshot["disabled"] += count
-    pool_snapshot["usage_rate"] = _safe_div(pool_snapshot["in_use"], pool_snapshot["total"])
 
     refresh_last = db.execute("""
         SELECT started_at, finished_at, total, success_count, failed_count
@@ -147,18 +116,12 @@ def get_overview_summary(conn: sqlite3.Connection | None = None) -> Dict[str, An
     ).fetchone()
     today_messages = db.execute("""
         SELECT COUNT(*) AS message_count
-        FROM temp_email_messages
-        WHERE datetime(created_at) >= datetime('now', 'start of day')
-        """).fetchone()
-    temp_mail_active = db.execute("""
-        SELECT COUNT(*) AS active_count
-        FROM temp_emails
-        WHERE COALESCE(status, 'active') = 'active'
+        FROM accounts
+        WHERE datetime(latest_email_received_at) >= datetime('now', 'start of day')
         """).fetchone()
 
     return {
         "account_status": account_status,
-        "pool_snapshot": pool_snapshot,
         "refresh_health": {
             "last_run_at": refresh_last["started_at"] if refresh_last else None,
             "last_success_count": int(refresh_last["success_count"] or 0) if refresh_last else 0,
@@ -172,7 +135,6 @@ def get_overview_summary(conn: sqlite3.Connection | None = None) -> Dict[str, An
         "kpi": {
             "emails_received": int(today_messages["message_count"] or 0) if today_messages else 0,
             "verification_extracted": int(today_logs["verification_count"] or 0) if today_logs else 0,
-            "temp_emails_active": int(temp_mail_active["active_count"] or 0) if temp_mail_active else 0,
         },
     }
 
@@ -240,7 +202,7 @@ def get_verification_stats(
         )
     channel_stats.sort(key=lambda item: (-int(item["count"]), item["channel"]))
 
-    # account_id > 0 对应 accounts 表，< 0 对应 temp_emails 表（取反编码，见 encode_temp_mail_log_account_id）
+    # 负 account_id 是旧版本写入的历史邮箱记录；保留关联读取以兼容既有数据库。
     recent_rows = db.execute(
         """
         SELECT vel.id, vel.started_at, vel.channel, vel.code_found, vel.duration_ms,
@@ -409,139 +371,6 @@ def get_external_api_stats(conn: sqlite3.Connection | None = None, *, days: int 
         "daily_series": daily_series,
         "by_endpoint": by_endpoint,
         "caller_rank": caller_rank,
-    }
-
-
-def get_pool_stats(conn: sqlite3.Connection | None = None, *, days: int = 7) -> Dict[str, Any]:
-    # 邮箱池统计：汇总可用/占用/冷却分布、操作统计、项目 Top5 使用率，帮助运营判断资源充足度
-    db = _db(conn)
-    cutoff_dt = (datetime.now(timezone.utc) - timedelta(days=max(int(days), 1))).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-    pool_counts = {
-        "available": 0,
-        "in_use": 0,
-        "cooldown": 0,
-        "used": 0,
-    }
-    rows = db.execute("""
-        SELECT COALESCE(pool_status, '') AS pool_status, COUNT(*) AS cnt
-        FROM accounts
-        WHERE pool_status IS NOT NULL
-        GROUP BY COALESCE(pool_status, '')
-        """).fetchall()
-    for row in rows:
-        status = str(row["pool_status"] or "").strip().lower()
-        count = int(row["cnt"] or 0)
-        if status == "available":
-            pool_counts["available"] += count
-        elif status == "claimed":
-            pool_counts["in_use"] += count
-        elif status == "cooldown":
-            pool_counts["cooldown"] += count
-        elif status == "used":
-            pool_counts["used"] += count
-
-    dist_rows = db.execute(
-        """
-        SELECT action, result, COUNT(*) AS cnt
-        FROM account_claim_logs
-        WHERE COALESCE(claimed_at, created_at, '') >= ?
-        GROUP BY action, result
-        """,
-        (cutoff_dt,),
-    ).fetchall()
-    operation_distribution = {
-        "claim": 0,
-        "complete": 0,
-        "complete_success": 0,
-        "complete_fail": 0,
-        "release": 0,
-        "expire": 0,
-    }
-    for row in dist_rows:
-        action = str(row["action"] or "").strip().lower()
-        result = str(row["result"] or "").strip().lower()
-        count = int(row["cnt"] or 0)
-        if action == "claim":
-            operation_distribution["claim"] += count
-        elif action == "complete":
-            operation_distribution["complete"] += count
-            if result == "success":
-                operation_distribution["complete_success"] += count
-            else:
-                operation_distribution["complete_fail"] += count
-        elif action == "release":
-            operation_distribution["release"] += count
-        elif action == "expire":
-            operation_distribution["expire"] += count
-
-    max_claimed = db.execute("""
-        SELECT MAX(CAST((julianday('now') - julianday(claimed_at)) * 86400 AS INTEGER)) AS max_claim_s
-        FROM accounts
-        WHERE pool_status = 'claimed' AND claimed_at IS NOT NULL
-        """).fetchone()
-    claim_count = operation_distribution["claim"]
-    complete_count = operation_distribution["complete"]
-    complete_success = operation_distribution["complete_success"]
-
-    top_project_rows = db.execute("""
-        SELECT project_key,
-               COUNT(DISTINCT account_id) AS account_count,
-               COALESCE(SUM(success_count), 0) AS success_count,
-               COUNT(*) AS row_count
-        FROM account_project_usage
-        WHERE COALESCE(project_key, '') != ''
-        GROUP BY project_key
-        ORDER BY success_count DESC, account_count DESC, project_key ASC
-        LIMIT 5
-        """).fetchall()
-    project_top5 = [
-        {
-            "project_key": row["project_key"] or "",
-            "account_count": int(row["account_count"] or 0),
-            "success_count": int(row["success_count"] or 0),
-            "reuse_rate": _safe_div(int(row["success_count"] or 0), int(row["row_count"] or 0)),
-        }
-        for row in top_project_rows
-    ]
-
-    recent_rows = db.execute("""
-        SELECT COALESCE(l.claimed_at, l.created_at) AS action_time,
-               a.email AS account_email,
-               l.action,
-               l.caller_id,
-               a.claimed_project_key AS project_key,
-               l.result
-        FROM account_claim_logs AS l
-        LEFT JOIN accounts AS a ON a.id = l.account_id
-        ORDER BY action_time DESC, l.id DESC
-        LIMIT 10
-        """).fetchall()
-    recent_operations = [
-        {
-            "time": row["action_time"] or "",
-            "account_email": row["account_email"] or "",
-            "action": row["action"] or "",
-            "caller_id": row["caller_id"] or "",
-            "project_key": row["project_key"] or "",
-            "result": row["result"] or "",
-        }
-        for row in recent_rows
-    ]
-
-    return {
-        "kpi": {
-            "available": pool_counts["available"],
-            "in_use": pool_counts["in_use"],
-            "cooldown": pool_counts["cooldown"],
-            "used": pool_counts["used"],
-            "max_claimed_duration_s": int(max_claimed["max_claim_s"] or 0) if max_claimed else 0,
-            "claim_count_7d": claim_count,
-            "complete_success_rate": _safe_div(complete_success, complete_count),
-        },
-        "operation_distribution": operation_distribution,
-        "project_top5": project_top5,
-        "recent_operations": recent_operations,
     }
 
 

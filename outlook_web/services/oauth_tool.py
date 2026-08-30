@@ -3,12 +3,7 @@
 提供 PKCE 生成、授权 URL 构建、授权码换取 Token、Scope 校验等核心逻辑。
 为 controllers/token_tool.py 提供无 Flask 依赖的纯业务服务。
 
-业务背景:
-  - PRD: docs/PRD/2026-04-12-OAuth-Token获取工具PRD.md (v1.3)
-  - Issue: #38, #34, #26, #20, #18
-
 设计决策:
-  - FD: docs/FD/2026-04-12-OAuth-Token获取工具FD.md
   - 内存存储 OAUTH_FLOW_STORE: 单进程安全,20 分钟 TTL 自动清理;
     Docker 部署需 workers=1 (与现有 gunicorn 配置一致)
   - PKCE 强制 S256: 公共客户端安全最佳实践,不依赖 client_secret

@@ -469,27 +469,11 @@ def extract_verification_for_outlook(
     if preferred in (CHANNEL_IMAP_NEW, CHANNEL_IMAP_OLD):
         channel_plan = [preferred] if preferred in channel_plan else []
 
-    # Graph 权限预检：无 Mail.Read 权限时直接跳过 Graph 渠道。
-    if any(ch.startswith("graph_") for ch in channel_plan):
-        try:
-            precheck = graph_service.get_access_token_graph_result(
-                str(account.get("client_id") or ""),
-                str(account.get("refresh_token") or ""),
-                proxy_url or None,
-            )
-            if precheck.get("new_refresh_token"):
-                account["refresh_token"] = str(precheck.get("new_refresh_token") or "")
-            if precheck.get("success") and not graph_service.has_mail_read_permission(precheck.get("scope", "")):
-                channel_plan = [ch for ch in channel_plan if not ch.startswith("graph_")]
-        except Exception:
-            pass
-
     any_channel_read_success = False
     graph_auth_expired = False
     upstream_errors: Dict[str, Any] = {}
     last_extracted = None
-    precheck_obj = locals().get("precheck")
-    new_refresh_token = str((precheck_obj or {}).get("new_refresh_token") or "")
+    new_refresh_token = ""
     verification_attempted = False
     last_log_channel = "unknown"
     emails: List[Dict[str, Any]] = []

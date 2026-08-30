@@ -95,14 +95,9 @@ def normalize_group_verification_policy(
 
 
 def load_groups() -> List[Dict]:
-    """加载所有分组（临时邮箱分组排在最前面）"""
+    """按创建顺序加载全部邮箱分组。"""
     db = get_db()
-    cursor = db.execute("""
-        SELECT * FROM groups
-        ORDER BY
-            CASE WHEN name = '临时邮箱' THEN 0 ELSE 1 END,
-            id
-    """)
+    cursor = db.execute("SELECT * FROM groups ORDER BY id")
     rows = cursor.fetchall()
     return [dict(row) for row in rows]
 

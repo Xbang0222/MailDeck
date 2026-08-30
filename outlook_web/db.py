@@ -85,8 +85,6 @@ def init_db(database_path: Optional[str] = None):
     """初始化数据库（含升级记录与可验证状态）"""
     path = database_path or config.get_database_path()
     login_password_default = config.get_login_password_default()
-    temp_mail_api_key_default = config.get_temp_mail_api_key_default()
-
     db_existed = False
     try:
         db_existed = os.path.exists(path) and os.path.getsize(path) > 0
@@ -617,17 +615,6 @@ def init_db(database_path: Optional[str] = None):
             VALUES ('默认分组', '未分组的邮箱', '#666666')
             """)
 
-        # 临时邮箱分组（系统分组）
-        cursor.execute("""
-            INSERT OR IGNORE INTO groups (name, description, color, is_system)
-            VALUES ('临时邮箱', '自建临时邮箱服务', '#00bcf2', 1)
-            """)
-        cursor.execute("""
-            UPDATE groups
-            SET description = '自建临时邮箱服务'
-            WHERE name = '临时邮箱' AND description IN ('GPTMail 临时邮箱服务', '临时邮箱服务')
-            """)
-
         # 初始化默认设置：登录密码（自动迁移明文 -> 哈希）
         cursor.execute("SELECT value FROM settings WHERE key = 'login_password'")
         existing_password = cursor.fetchone()
@@ -650,58 +637,6 @@ def init_db(database_path: Optional[str] = None):
                 """,
                 (hashed_password,),
             )
-
-        cursor.execute(
-            """
-            INSERT OR IGNORE INTO settings (key, value)
-            VALUES ('gptmail_api_key', ?)
-            """,
-            (temp_mail_api_key_default,),
-        )
-        cursor.execute("""
-            INSERT OR IGNORE INTO settings (key, value)
-            VALUES ('temp_mail_provider', 'custom_domain_temp_mail')
-            """)
-        cursor.execute(
-            """
-            INSERT OR IGNORE INTO settings (key, value)
-            VALUES ('temp_mail_api_base_url', ?)
-            """,
-            (config.get_temp_mail_base_url(),),
-        )
-        cursor.execute(
-            """
-            INSERT OR IGNORE INTO settings (key, value)
-            VALUES ('temp_mail_api_key', ?)
-            """,
-            (temp_mail_api_key_default,),
-        )
-        cursor.execute("""
-            INSERT OR IGNORE INTO settings (key, value)
-            VALUES ('temp_mail_domains', '[]')
-            """)
-        cursor.execute("""
-            INSERT OR IGNORE INTO settings (key, value)
-            VALUES ('temp_mail_default_domain', '')
-            """)
-        cursor.execute("""
-            INSERT OR IGNORE INTO settings (key, value)
-            VALUES ('temp_mail_prefix_rules', '{"min_length":1,"max_length":32,"pattern":"^[a-z0-9][a-z0-9._-]*$"}')
-            """)
-
-        # v0.3: 设置页面 Tab 重构 — CF Worker 独立域名 key
-        cursor.execute("""
-            INSERT OR IGNORE INTO settings (key, value)
-            VALUES ('cf_worker_domains', '[]')
-            """)
-        cursor.execute("""
-            INSERT OR IGNORE INTO settings (key, value)
-            VALUES ('cf_worker_default_domain', '')
-            """)
-        cursor.execute("""
-            INSERT OR IGNORE INTO settings (key, value)
-            VALUES ('cf_worker_prefix_rules', '{"min_length":1,"max_length":32,"pattern":"^[a-z0-9][a-z0-9._-]*$"}')
-            """)
 
         # PRD-00008 / FD-00008：对外开放 API Key（默认空，建议加密存储）
         cursor.execute("""
@@ -1202,7 +1137,7 @@ def init_db(database_path: Optional[str] = None):
         if "preferred_verification_channel" not in accounts_columns_v21:
             cursor.execute("ALTER TABLE accounts ADD COLUMN preferred_verification_channel TEXT")
 
-        # v22: 邮箱池项目维度成功复用 (FD: docs/FD/2026-04-16-邮箱池项目维度成功复用FD.md)
+        # v22 历史兼容字段：保留既有列，确保旧数据库可无损升级。
         # 核心语义：长期邮箱 success 后回 available 而非 used，同 caller+project 只防成功不防失败
         # claimed_project_key：claim 时写入、complete/release/expire 时清除，用于 complete 阶段自动判定复用路径
         cursor.execute("PRAGMA table_info(accounts)")
@@ -1264,9 +1199,8 @@ def init_db(database_path: Optional[str] = None):
             ON verification_extract_logs(result_type)
             """)
 
-        # v24: 临时邮箱接入邮箱池 — temp_emails 新增池生命周期字段
-        # 语义：所有临时邮箱自动进池，claim-random 在 accounts 无命中时可领取 temp_emails；
-        #       account_id 通过 TEMP_POOL_ID_OFFSET 偏移与 accounts 区分（见 repositories/pool.py）。
+        # v24 历史兼容：保留旧版 temp_emails 生命周期字段，确保现有数据库可继续升级。
+        # 当前 MailDeck 不再提供对应业务入口，这些字段仅用于读取和迁移旧数据。
         cursor.execute("PRAGMA table_info(temp_emails)")
         temp_email_columns_v24 = [col[1] for col in cursor.fetchall()]
         for col_def in [

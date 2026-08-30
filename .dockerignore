@@ -15,6 +15,11 @@ ENV/
 .venv/
 .pytest_cache/
 
+# 本地机密（只允许无敏感值的示例文件进入构建上下文）
+.env
+.env.*
+!.env.example
+
 # IDE
 .vscode/
 .idea/
@@ -54,9 +59,7 @@ docker-compose.yml
 *.pdf
 docs/
 img/
-
-# CF 部署脚本（不打包进镜像）
-cf-deploy/
+design-assets/
 
 # 其他无关目录
 .codex/

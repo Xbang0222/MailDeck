@@ -9,7 +9,6 @@
       ".worktrees/**",
       "src/.umi*/**",
       "src/services/**",
-      "src/service-worker.js",
       "**/_mock.ts",
       "**/*.md",
       "**/*.less",

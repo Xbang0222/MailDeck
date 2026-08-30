@@ -1,9 +1,8 @@
-"""P5 API 契约：设置 / 审计 / 邮箱池 / Token 工具 / 刷新日志。"""
+"""P5 API 契约：设置 / 审计 / Token 工具 / 刷新日志。"""
 
 from __future__ import annotations
 
 import unittest
-from unittest.mock import patch
 
 from tests._import_app import clear_login_attempts, import_web_app_module
 
@@ -40,7 +39,6 @@ class TestP5ApiContract(unittest.TestCase):
             "refresh_cron",
             "enable_auto_polling",
             "email_notification_enabled",
-            "verification_ai_enabled",
         ):
             self.assertIn(key, settings)
 
@@ -51,76 +49,6 @@ class TestP5ApiContract(unittest.TestCase):
         data = resp.get_json() or {}
         self.assertTrue(data.get("success"))
         self.assertTrue("logs" in data or "items" in data or isinstance(data.get("data"), list))
-
-    def test_pool_admin_list_shape(self):
-        """对齐仓库真实契约：items/total/page/page_size/total_pages，无顶层 success。"""
-        self._login()
-        with patch(
-            "outlook_web.controllers.pool_admin.pool_admin_svc.list_accounts",
-            return_value={
-                "items": [
-                    {
-                        "id": 1,
-                        "email": "pool@example.com",
-                        "pool_status": "available",
-                        "provider": "outlook",
-                    }
-                ],
-                "total": 1,
-                "page": 1,
-                "page_size": 50,
-                "total_pages": 1,
-            },
-        ):
-            resp = self.client.get(
-                "/api/pool-admin/accounts",
-                query_string={
-                    "page": 1,
-                    "page_size": 50,
-                    "in_pool": "true",
-                },
-            )
-        self.assertEqual(resp.status_code, 200, resp.get_data(as_text=True))
-        data = resp.get_json() or {}
-        self.assertIn("items", data)
-        self.assertIn("total", data)
-        self.assertIsInstance(data["items"], list)
-        self.assertTrue(data["items"])
-        self.assertIn("email", data["items"][0])
-        self.assertEqual(data["total"], 1)
-
-    def test_pool_admin_in_pool_filter_values(self):
-        """对抗：in_pool 仅接受 true|false|all（yes/no 会被当成 all）。"""
-        self._login()
-        captured = {}
-
-        def _fake_list(**kwargs):
-            captured.update(kwargs)
-            return {
-                "items": [],
-                "total": 0,
-                "page": 1,
-                "page_size": 50,
-                "total_pages": 1,
-            }
-
-        with patch(
-            "outlook_web.controllers.pool_admin.pool_admin_svc.list_accounts",
-            side_effect=_fake_list,
-        ):
-            resp = self.client.get(
-                "/api/pool-admin/accounts",
-                query_string={"in_pool": "false", "page": 1, "page_size": 20},
-            )
-        self.assertEqual(resp.status_code, 200, resp.get_data(as_text=True))
-        self.assertEqual(captured.get("in_pool"), "false")
-
-    def test_pool_action_requires_action(self):
-        self._login()
-        resp = self.client.post("/api/pool-admin/accounts/1/action", json={})
-        self.assertEqual(resp.status_code, 400, resp.get_data(as_text=True))
-        data = resp.get_json() or {}
-        self.assertFalse(data.get("success", False))
 
     def test_token_tool_config_shape(self):
         self._login()

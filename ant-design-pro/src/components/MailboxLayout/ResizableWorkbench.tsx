@@ -1,8 +1,5 @@
-import {
-  LeftOutlined,
-  RightOutlined,
-} from '@ant-design/icons';
-import { Button, Tooltip } from 'antd';
+import { LeftOutlined, RightOutlined } from '@ant-design/icons';
+import { Button, Grid, Segmented, Tooltip } from 'antd';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   buildGridTemplate,
@@ -10,11 +7,11 @@ import {
   createDefaultLayout,
   loadLayoutState,
   MAX_WIDTHS,
+  type MailboxLayoutState,
   MIN_WIDTHS,
   PANEL_LABELS,
-  saveLayoutState,
-  type MailboxLayoutState,
   type PanelKey,
+  saveLayoutState,
 } from '@/utils/mailboxLayout';
 
 type Props = {
@@ -24,6 +21,9 @@ type Props = {
   emails: React.ReactNode;
   /** 外部触发重置时递增 */
   resetToken?: number;
+  /** 小屏工作台当前面板；桌面三栏模式忽略该值 */
+  activePanel?: PanelKey;
+  onActivePanelChange?: (panel: PanelKey) => void;
 };
 
 const COLLAPSED_W = 36;
@@ -38,10 +38,17 @@ const ResizableWorkbench: React.FC<Props> = ({
   accounts,
   emails,
   resetToken = 0,
+  activePanel,
+  onActivePanelChange,
 }) => {
+  const screens = Grid.useBreakpoint();
   const [layout, setLayout] = useState<MailboxLayoutState>(() =>
     loadLayoutState(userId),
   );
+  const [internalActivePanel, setInternalActivePanel] =
+    useState<PanelKey>('accounts');
+  const compactPanel = activePanel || internalActivePanel;
+  const isCompactWorkbench = !screens.xl;
   const layoutRef = useRef(layout);
   layoutRef.current = layout;
 
@@ -189,9 +196,7 @@ const ResizableWorkbench: React.FC<Props> = ({
             alignItems: 'center',
             justifyContent: collapsed ? 'center' : 'space-between',
             padding: collapsed ? '8px 0' : '6px 8px',
-            borderBottom: collapsed
-              ? 'none'
-              : '1px solid rgba(5, 5, 5, 0.04)',
+            borderBottom: collapsed ? 'none' : '1px solid rgba(5, 5, 5, 0.04)',
             flexDirection: collapsed ? 'column' : 'row',
             gap: 4,
             minHeight: 36,
@@ -277,6 +282,47 @@ const ResizableWorkbench: React.FC<Props> = ({
       }}
     />
   );
+
+  if (isCompactWorkbench) {
+    const contentByPanel: Record<PanelKey, React.ReactNode> = {
+      groups,
+      accounts,
+      emails,
+    };
+    const setCompactPanel = (next: PanelKey) => {
+      setInternalActivePanel(next);
+      onActivePanelChange?.(next);
+    };
+
+    return (
+      <section
+        className="mailbox-workbench mailbox-workbench--compact"
+        aria-label="邮箱工作台"
+      >
+        <div className="mailbox-workbench__switcher">
+          <Segmented<PanelKey>
+            block
+            value={compactPanel}
+            aria-label="切换邮箱面板"
+            options={(['groups', 'accounts', 'emails'] as PanelKey[]).map(
+              (panel) => ({
+                value: panel,
+                label: PANEL_LABELS[panel],
+              }),
+            )}
+            onChange={setCompactPanel}
+          />
+        </div>
+        <section
+          className="mailbox-workbench__compact-panel"
+          data-panel={compactPanel}
+          aria-label={PANEL_LABELS[compactPanel]}
+        >
+          {contentByPanel[compactPanel]}
+        </section>
+      </section>
+    );
+  }
 
   return (
     <div

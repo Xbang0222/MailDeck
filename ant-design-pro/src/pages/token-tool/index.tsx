@@ -28,10 +28,10 @@ import {
 import { useIntl } from '@umijs/max';
 
 const DEFAULT_SCOPE =
-  'https://graph.microsoft.com/Mail.Read offline_access openid profile';
+  'offline_access openid profile https://graph.microsoft.com/Mail.Read https://graph.microsoft.com/User.Read';
 
 const SCOPE_PRESETS = {
-  graph: 'offline_access https://graph.microsoft.com/.default',
+  graph: DEFAULT_SCOPE,
   imap: 'offline_access https://outlook.office.com/IMAP.AccessAsUser.All',
 } as const;
 

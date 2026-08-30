@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 from flask import Response, send_from_directory
@@ -14,12 +13,7 @@ def spa_dist_dir() -> Path:
 
 
 def spa_enabled() -> bool:
-    """Return whether the Ant Design Pro build should be served in production."""
-    flag = os.getenv("SPA_ENABLED", "").strip().lower()
-    if flag in {"1", "true", "yes", "on"}:
-        return True
-    if flag in {"0", "false", "no", "off"}:
-        return False
+    """Return whether the MailDeck SPA build is available."""
     return (spa_dist_dir() / "index.html").is_file()
 
 

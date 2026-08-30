@@ -38,7 +38,7 @@ class SettingsPasswordChangeGuardTests(unittest.TestCase):
         self._login(client)
 
         with patch(
-            "outlook_web.controllers.settings.config.get_allow_login_password_change",
+            "outlook_web.controllers.settings_core.config.get_allow_login_password_change",
             return_value=False,
         ):
             resp = client.get("/api/settings")
@@ -55,7 +55,7 @@ class SettingsPasswordChangeGuardTests(unittest.TestCase):
         self._login(client)
 
         with patch(
-            "outlook_web.controllers.settings.config.get_allow_login_password_change",
+            "outlook_web.controllers.settings_core.config.get_allow_login_password_change",
             return_value=False,
         ):
             resp = client.put("/api/settings", json={"login_password": "newpass123"})
@@ -81,7 +81,7 @@ class SettingsPasswordChangeGuardTests(unittest.TestCase):
         self._login(client)
 
         with patch(
-            "outlook_web.controllers.settings.config.get_allow_login_password_change",
+            "outlook_web.controllers.settings_core.config.get_allow_login_password_change",
             return_value=False,
         ):
             resp = client.put("/api/settings", json={"refresh_interval_days": 7})
@@ -93,14 +93,14 @@ class SettingsPasswordChangeGuardTests(unittest.TestCase):
         resp2 = client.get("/api/settings")
         self.assertEqual(resp2.status_code, 200)
         settings = resp2.get_json().get("settings") or {}
-        self.assertEqual(settings.get("refresh_interval_days"), "7")
+        self.assertEqual(settings.get("refresh_interval_days"), 7)
 
     def test_put_settings_allows_password_change_when_switch_enabled(self):
         client = self.app.test_client()
         self._login(client)
 
         with patch(
-            "outlook_web.controllers.settings.config.get_allow_login_password_change",
+            "outlook_web.controllers.settings_core.config.get_allow_login_password_change",
             return_value=True,
         ):
             resp = client.put("/api/settings", json={"login_password": "newpass123"})

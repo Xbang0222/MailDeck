@@ -17,15 +17,19 @@ from outlook_web.repositories.refresh_runs import create_refresh_run, finish_ref
 from outlook_web.security.crypto import decrypt_data, encrypt_data
 
 REFRESH_LOCK_TTL_SECONDS = 60 * 60 * 2  # 2 小时，避免异常中断导致长时间卡死
+_HISTORICAL_ACCOUNT_PROVIDERS = frozenset({"gptmail", "temp_mail", "cloudflare_temp_mail"})
 
 
 def build_refreshable_outlook_account_where(
     column: str = "account_type",
     provider_column: str = "provider",
 ) -> str:
-    """构造 Outlook-only 刷新规则，兼容历史空 account_type 数据。
-    排除 provider=cloudflare_temp_mail（CF pool 账号无 OAuth token，不应进入刷新链路）。"""
-    return f"({column} = 'outlook' OR {column} IS NULL) AND ({provider_column} != 'cloudflare_temp_mail' OR {provider_column} IS NULL)"
+    """构造 Microsoft-only 刷新规则，并排除不含 OAuth 凭据的历史兼容账号。"""
+    excluded_providers = ", ".join(f"'{provider}'" for provider in sorted(_HISTORICAL_ACCOUNT_PROVIDERS))
+    return (
+        f"({column} = 'outlook' OR {column} IS NULL) AND "
+        f"LOWER(COALESCE({provider_column}, '')) NOT IN ({excluded_providers})"
+    )
 
 
 REFRESHABLE_OUTLOOK_ACCOUNT_WHERE = build_refreshable_outlook_account_where()
@@ -42,10 +46,9 @@ def is_refreshable_outlook_account(
     *,
     provider: Optional[str] = None,
 ) -> bool:
-    """仅 Outlook（以及历史空 account_type）允许进入 OAuth token 刷新链路。
-    排除 provider=cloudflare_temp_mail（CF pool 账号无 OAuth token）。"""
-    # CF pool 账号永远不应进入刷新链路
-    if provider and str(provider).strip() == "cloudflare_temp_mail":
+    """仅 Microsoft 账号（含历史空类型）允许进入 OAuth token 刷新链路。"""
+    normalized_provider = str(provider or "").strip().lower()
+    if normalized_provider in _HISTORICAL_ACCOUNT_PROVIDERS:
         return False
     if account_type is None:
         return True

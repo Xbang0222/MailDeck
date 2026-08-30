@@ -4,7 +4,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-_TEMP_DIR = tempfile.TemporaryDirectory(prefix="outlookEmail-tests-")
+_TEMP_DIR = tempfile.TemporaryDirectory(prefix="maildeck-tests-")
 _DB_PATH = Path(_TEMP_DIR.name) / "test.db"
 
 

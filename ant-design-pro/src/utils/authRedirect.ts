@@ -5,18 +5,13 @@ export const AUTHENTICATED_ROUTE_PATHS = [
   '/mailbox',
   '/accounts',
   '/groups',
-  '/temp-emails',
-  '/pool-admin',
-  '/plugins',
   '/refresh-log',
   '/settings',
   '/audit',
   '/token-tool',
 ] as const;
 
-const AUTHENTICATED_ROUTE_PATH_SET = new Set<string>(
-  AUTHENTICATED_ROUTE_PATHS,
-);
+const AUTHENTICATED_ROUTE_PATH_SET = new Set<string>(AUTHENTICATED_ROUTE_PATHS);
 
 export const getSafeRedirectUrl = (
   redirect: string | null,

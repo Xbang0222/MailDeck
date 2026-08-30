@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from flask import Blueprint
 
-from outlook_web.controllers import settings as settings_controller
+from outlook_web.controllers import settings_core as settings_controller
 
 
 def create_blueprint() -> Blueprint:
@@ -19,11 +19,6 @@ def create_blueprint() -> Blueprint:
         methods=["POST"],
     )
     bp.add_url_rule(
-        "/api/settings/test-telegram-proxy",
-        view_func=settings_controller.api_test_telegram_proxy,
-        methods=["POST"],
-    )
-    bp.add_url_rule(
         "/api/settings/email-test",
         view_func=settings_controller.api_test_email,
         methods=["POST"],
@@ -31,31 +26,6 @@ def create_blueprint() -> Blueprint:
     bp.add_url_rule(
         "/api/settings/webhook-test",
         view_func=settings_controller.api_test_webhook,
-        methods=["POST"],
-    )
-    bp.add_url_rule(
-        "/api/settings/verification-ai-test",
-        view_func=settings_controller.api_test_verification_ai,
-        methods=["POST"],
-    )
-    bp.add_url_rule(
-        "/api/settings/verification-ai-models",
-        view_func=settings_controller.api_list_verification_ai_models,
-        methods=["POST"],
-    )
-    bp.add_url_rule(
-        "/api/settings/cf-worker-sync-domains",
-        view_func=settings_controller.api_sync_cf_worker_domains,
-        methods=["POST"],
-    )
-    bp.add_url_rule(
-        "/api/settings/external-api-key/plaintext",
-        view_func=settings_controller.api_get_external_api_key_plaintext,
-        methods=["GET"],
-    )
-    bp.add_url_rule(
-        "/api/settings/external-api-keys",
-        view_func=settings_controller.api_create_external_api_key,
         methods=["POST"],
     )
     bp.add_url_rule("/api/settings", view_func=settings_controller.api_get_settings, methods=["GET"])

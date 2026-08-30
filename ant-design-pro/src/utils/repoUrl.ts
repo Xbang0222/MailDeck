@@ -1,11 +1,9 @@
 import packageJson from '@root/package.json';
 
-export const FALLBACK_REPO_URL =
-  'https://github.com/ZeroPointSix/outlookEmailPlus';
+export const FALLBACK_REPO_URL = 'https://github.com/Xbang0222/MailDeck';
 
 /**
- * 从 package.json repository 推导 GitHub 仓库地址；
- * 脚手架默认仓库（ant-design-pro）回退到本项目仓库。
+ * 从 package.json repository 推导 GitHub 仓库地址；无有效地址时回退到本项目仓库。
  */
 export function getRepoUrl(): string {
   if (!packageJson.repository) return FALLBACK_REPO_URL;

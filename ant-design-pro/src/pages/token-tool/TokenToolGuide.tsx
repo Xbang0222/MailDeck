@@ -18,7 +18,7 @@ const guideSteps = [
           ，点击「新注册」。
         </p>
         <ul>
-          <li>名称：自定义（如 &quot;OutlookEmailPlus&quot;）</li>
+          <li>名称：自定义（如 &quot;MailDeck&quot;）</li>
           <li>
             受支持的账户类型：选择「
             <strong>
@@ -28,7 +28,8 @@ const guideSteps = [
             」（任意目录 + 个人账号）
           </li>
           <li>
-            ⚠️ 不要选「仅个人 Microsoft accounts」，否则会触发 AADSTS9002331 错误
+            注意：不要选「仅个人 Microsoft accounts」，否则会触发 AADSTS9002331
+            错误
           </li>
         </ul>
       </>
@@ -39,10 +40,12 @@ const guideSteps = [
     content: (
       <>
         <p>
-          进入应用 →「身份验证」→ 页面底部「高级设置」→ 将「允许公共客户端流」设为「是」。
+          进入应用 →「身份验证」→ 页面底部「高级设置」→
+          将「允许公共客户端流」设为「是」。
         </p>
         <Typography.Text type="secondary">
-          ⚠️ 这一步最容易遗漏！缺失会导致 <code>unauthorized_client</code> 错误。
+          注意：这一步最容易遗漏；缺失会导致
+          <code>unauthorized_client</code> 错误。
         </Typography.Text>
       </>
     ),
@@ -52,7 +55,8 @@ const guideSteps = [
     content: (
       <>
         <p>
-          进入应用 →「API 权限」→「添加权限」→ 选择「Microsoft Graph」→「委托的权限」，添加以下权限：
+          进入应用 →「API 权限」→「添加权限」→ 选择「Microsoft
+          Graph」→「委托的权限」，添加以下权限：
         </p>
         <ul>
           <li>
@@ -66,7 +70,8 @@ const guideSteps = [
           </li>
         </ul>
         <Typography.Text type="secondary">
-          💡 推荐使用 Graph 协议（本系统默认邮件读取主链路），直接使用「Graph 邮件」预设即可。
+          MailDeck 当前只提供收件能力，不需要也不会要求 <code>Mail.Send</code>
+          权限。推荐使用「Graph 邮件」预设。
         </Typography.Text>
       </>
     ),
@@ -76,12 +81,14 @@ const guideSteps = [
     content: (
       <>
         <p>
-          在「身份验证」页面添加一个「Web」平台的重定向 URI，填入本工具页面的回调地址。
+          在「身份验证」页面添加一个「Web」平台的重定向
+          URI，填入本工具页面的回调地址。
         </p>
         <ul>
           <li>
             本地部署：
-            <code>http://localhost:5001/token-tool/callback</code>（端口号根据实际调整）
+            <code>http://localhost:5001/token-tool/callback</code>
+            （端口号根据实际调整）
           </li>
           <li>
             Docker/远程部署：可填 <code>http://localhost</code>
@@ -95,8 +102,8 @@ const guideSteps = [
     title: '获取 Client ID',
     content: (
       <p>
-        回到应用「概述」页面，复制「应用程序(客户端) ID」，粘贴到下方 OAuth 配置的 Client ID
-        输入框中。
+        回到应用「概述」页面，复制「应用程序(客户端) ID」，粘贴到下方 OAuth
+        配置的 Client ID 输入框中。
       </p>
     ),
   },
@@ -106,7 +113,8 @@ const TokenToolGuide: React.FC = () => {
   return (
     <div>
       <Typography.Paragraph type="secondary" style={{ marginBottom: 16 }}>
-        如果你是第一次使用，请先在 Azure 门户注册一个应用，获取 Client ID 后再填写下方配置。
+        如果你是第一次使用，请先在 Azure 门户注册一个应用，获取 Client ID
+        后再填写下方配置。
       </Typography.Paragraph>
       {guideSteps.map((step, index) => (
         <div
@@ -122,8 +130,8 @@ const TokenToolGuide: React.FC = () => {
               width: 24,
               height: 24,
               borderRadius: '50%',
-              background: 'rgba(184, 92, 56, 0.12)',
-              color: '#B85C38',
+              background: 'rgba(22, 163, 74, 0.12)',
+              color: '#2563EB',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
@@ -140,15 +148,9 @@ const TokenToolGuide: React.FC = () => {
           </div>
         </div>
       ))}
-      <Typography.Paragraph style={{ marginBottom: 0 }}>
-        📖 详细教程：{' '}
-        <a
-          href="https://real-caption-6d1.notion.site/OutlooKMailplus-token-344463aed7e680099380dc324ecdf1c9?source=copy_link"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          OutlookMailPlus Token 教程
-        </a>
+      <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>
+        完成后请妥善保存 Client ID 与 Refresh Token；不要将它们写入截图、Issue
+        或公开仓库。
       </Typography.Paragraph>
     </div>
   );

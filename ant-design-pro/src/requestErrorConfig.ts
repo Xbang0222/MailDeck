@@ -46,7 +46,7 @@ function extractBizMessage(res: ResponseStructure): string {
 
 /**
  * @name 错误处理
- * 适配 OutlookEmail Flask API（success/error 契约 + session 401）
+ * 适配 MailDeck Flask API（success/error 契约 + session 401）
  * @doc https://umijs.org/docs/max/request#配置
  */
 export const errorConfig: RequestConfig = {

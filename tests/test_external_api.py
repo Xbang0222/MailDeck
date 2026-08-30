@@ -28,6 +28,17 @@ class ExternalApiBaseTest(unittest.TestCase):
             db.execute("DELETE FROM external_probe_cache")
             db.commit()
             settings_repo.set_setting("external_api_key", "")
+            # 健康接口默认只读一条新鲜探测摘要，避免普通单测触发真实上游请求。
+            db.execute(
+                """
+                INSERT INTO external_upstream_probes (
+                    scope_type, scope_key, email_addr, probe_method,
+                    probe_ok, last_probe_at, last_probe_error
+                ) VALUES ('instance', '__instance__', '', '', NULL, ?, '')
+                """,
+                (self._utc_iso(),),
+            )
+            db.commit()
 
     def _set_external_api_key(self, value: str):
         with self.app.app_context():
@@ -534,8 +545,16 @@ class ExternalApiVerificationTests(ExternalApiBaseTest):
         self.assertTrue(data.get("success"))
         self.assertEqual(data.get("data", {}).get("verification_code"), "123456")
 
+    @patch(
+        "outlook_web.services.imap.fetch_and_detail_imap_with_server",
+        return_value={"success": True, "emails": [], "detail": None},
+    )
     @patch("outlook_web.services.graph.get_emails_graph")
-    def test_external_verification_code_defaults_to_recent_10_minutes(self, mock_get_emails_graph):
+    def test_external_verification_code_defaults_to_recent_10_minutes(
+        self,
+        mock_get_emails_graph,
+        _mock_fetch_imap,
+    ):
         email_addr = self._insert_outlook_account()
         self._set_external_api_key("abc123")
         mock_get_emails_graph.return_value = {
@@ -583,8 +602,16 @@ class ExternalApiVerificationTests(ExternalApiBaseTest):
         self.assertTrue(data.get("success"))
         self.assertIn("verify", data.get("data", {}).get("verification_link", ""))
 
+    @patch(
+        "outlook_web.services.imap.fetch_and_detail_imap_with_server",
+        return_value={"success": True, "emails": [], "detail": None},
+    )
     @patch("outlook_web.services.graph.get_emails_graph")
-    def test_external_verification_link_defaults_to_recent_10_minutes(self, mock_get_emails_graph):
+    def test_external_verification_link_defaults_to_recent_10_minutes(
+        self,
+        mock_get_emails_graph,
+        _mock_fetch_imap,
+    ):
         email_addr = self._insert_outlook_account()
         self._set_external_api_key("abc123")
         mock_get_emails_graph.return_value = {
@@ -807,7 +834,7 @@ class ExternalApiRegressionTests(ExternalApiBaseTest):
         data = resp.get_json()
         self.assertTrue(data.get("success"))
         self.assertIn("refresh_interval_days", data.get("settings", {}))
-        self.assertIn("temp_mail_api_key_set", data.get("settings", {}))
+        self.assertNotIn("temp_mail_api_key_set", data.get("settings", {}))
         self.assertNotIn("gptmail_api_key_set", data.get("settings", {}))
 
 
@@ -2008,28 +2035,6 @@ class ExternalApiRegressionExtendedTests(ExternalApiBaseTest):
             key = settings_repo.get_external_api_key()
             self.assertTrue(key, "external_api_key 不应被清空")
 
-    def test_settings_empty_legacy_gptmail_api_key_does_not_clear_temp_mail_api_key(
-        self,
-    ):
-        client = self.app.test_client()
-        self._login(client)
-
-        with self.app.app_context():
-            from outlook_web.repositories import settings as settings_repo
-
-            settings_repo.set_setting("temp_mail_api_key", "temp-mail-secret")
-            settings_repo.set_setting("gptmail_api_key", "legacy-secret")
-
-        resp = client.put("/api/settings", json={"gptmail_api_key": ""})
-        self.assertEqual(resp.status_code, 200)
-        self.assertTrue(resp.get_json().get("success"))
-
-        with self.app.app_context():
-            from outlook_web.repositories import settings as settings_repo
-
-            self.assertEqual(settings_repo.get_setting("temp_mail_api_key"), "temp-mail-secret")
-            self.assertEqual(settings_repo.get_setting("gptmail_api_key"), "legacy-secret")
-
 
 # ---------------------------------------------------------------------------
 # TC-AUD-02, TC-AUD-03: 审计日志错误路径与敏感信息脱敏
@@ -2312,8 +2317,12 @@ class GuardFeatureDisableTests(ExternalApiGuardBaseTest):
         # 不是 403 FEATURE_DISABLED（可能是 404/500 等取决于后续逻辑）
         self.assertNotEqual(resp.status_code, 403)
 
-    def test_wait_message_allowed_when_not_disabled(self):
+    @patch("outlook_web.services.external_api.wait_for_message")
+    def test_wait_message_allowed_when_not_disabled(self, mock_wait_for_message):
         """TC-GUARD-11: 公网模式 + wait-message 未禁用 → 正常进入"""
+        from outlook_web.services.external_api import MailNotFoundError
+
+        mock_wait_for_message.side_effect = MailNotFoundError("未找到匹配邮件")
         email_addr = self._insert_outlook_account()
         self._set_external_api_key("abc123")
         self._set_public_mode(True)
@@ -2413,26 +2422,26 @@ class GuardCapabilitiesTests(ExternalApiGuardBaseTest):
 
 
 class GuardSettingsApiTests(ExternalApiGuardBaseTest):
-    """TC-GUARD-17~18: P1 设置读写。"""
+    """外部 API 守卫仍可运行，但不再暴露在精简设置面。"""
 
-    def test_get_settings_contains_p1_fields(self):
-        """TC-GUARD-17: GET /api/settings 包含 P1 字段"""
+    def test_get_settings_hides_advanced_guard_fields(self):
         with self.app.test_client() as client:
             self._login(client)
             resp = client.get("/api/settings")
             self.assertEqual(resp.status_code, 200)
             s = resp.get_json()["settings"]
-            self.assertIn("external_api_public_mode", s)
-            self.assertIn("external_api_ip_whitelist", s)
-            self.assertIn("external_api_rate_limit_per_minute", s)
-            self.assertIn("external_api_disable_raw_content", s)
-            self.assertIn("external_api_disable_wait_message", s)
+            for key in (
+                "external_api_public_mode",
+                "external_api_ip_whitelist",
+                "external_api_rate_limit_per_minute",
+                "external_api_disable_raw_content",
+                "external_api_disable_wait_message",
+            ):
+                self.assertNotIn(key, s)
 
-    def test_update_p1_settings(self):
-        """TC-GUARD-18: PUT /api/settings 可更新 P1 字段"""
+    def test_update_rejects_hidden_advanced_guard_fields(self):
         with self.app.test_client() as client:
             self._login(client)
-            # 获取 CSRF token
             csrf_resp = client.get("/api/csrf-token")
             csrf_token = csrf_resp.get_json().get("csrf_token", "")
             resp = client.put(
@@ -2446,17 +2455,10 @@ class GuardSettingsApiTests(ExternalApiGuardBaseTest):
                 },
                 headers={"X-CSRFToken": csrf_token},
             )
-            self.assertEqual(resp.status_code, 200)
+            self.assertEqual(resp.status_code, 400)
             data = resp.get_json()
-            self.assertTrue(data["success"])
-            # 验证设置已保存
-            resp2 = client.get("/api/settings")
-            s = resp2.get_json()["settings"]
-            self.assertTrue(s["external_api_public_mode"])
-            self.assertEqual(s["external_api_ip_whitelist"], ["10.0.0.1", "192.168.0.0/16"])
-            self.assertEqual(s["external_api_rate_limit_per_minute"], 30)
-            self.assertTrue(s["external_api_disable_raw_content"])
-            self.assertTrue(s["external_api_disable_wait_message"])
+            self.assertFalse(data["success"])
+            self.assertEqual(data["error"]["code"], "SETTINGS_VALIDATION_FAILED")
 
 
 # ======================================================================
@@ -2522,8 +2524,12 @@ class ProbeCreateTests(ExternalApiProbeBaseTest):
         )
         self.assertEqual(resp.status_code, 400)
 
-    def test_sync_mode_still_works(self):
+    @patch("outlook_web.services.external_api.wait_for_message")
+    def test_sync_mode_still_works(self, mock_wait_for_message):
         """TC-PROBE-04: mode=sync（默认）保持阻塞等待行为"""
+        from outlook_web.services.external_api import MailNotFoundError
+
+        mock_wait_for_message.side_effect = MailNotFoundError("等待超时，未检测到匹配邮件")
         email_addr = self._insert_outlook_account()
         self._set_external_api_key("abc123")
         client = self.app.test_client()
@@ -2533,6 +2539,7 @@ class ProbeCreateTests(ExternalApiProbeBaseTest):
             headers=self._auth_headers(),
         )
         self.assertIn(resp.status_code, [404, 502])  # MAIL_NOT_FOUND or upstream error
+        mock_wait_for_message.assert_called_once()
 
 
 class ProbeStatusTests(ExternalApiProbeBaseTest):

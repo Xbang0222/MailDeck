@@ -1,4 +1,3 @@
-import { LinkOutlined } from '@ant-design/icons';
 import type { Settings as LayoutSettings } from '@ant-design/pro-components';
 import { SettingDrawer } from '@ant-design/pro-components';
 import type { RequestConfig, RunTimeLayoutConfig } from '@umijs/max';
@@ -15,14 +14,14 @@ import {
   ErrorBoundary,
   Footer,
   GithubLink,
-  LangDropdown,
   OfflineBanner,
   ThemeToggle,
 } from '@/components';
 import {
+  type AppNavTheme,
   loadPersistedNavTheme,
   persistNavTheme,
-  type AppNavTheme,
+  syncThemeDocumentAssets,
 } from '@/components/RightContent/ThemeToggle';
 import {
   ensureCsrfToken,
@@ -75,9 +74,13 @@ export async function getInitialState(): Promise<{
   // 如果不是登录页面，执行
   const { location } = history;
   // 主题优先级：localStorage 持久化偏好 > 默认设置（ZER-658）
+  const navTheme = loadPersistedNavTheme(
+    defaultSettings.navTheme as AppNavTheme,
+  );
+  syncThemeDocumentAssets(navTheme);
   const initialSettings = {
     ...defaultSettings,
-    navTheme: loadPersistedNavTheme(defaultSettings.navTheme as AppNavTheme),
+    navTheme,
   } as Partial<LayoutSettings>;
   if (![loginPath].includes(location.pathname)) {
     const currentUser = await fetchUserInfo();
@@ -100,6 +103,9 @@ export const layout: RunTimeLayoutConfig = ({
   initialState,
   setInitialState,
 }) => {
+  const navTheme = (initialState?.settings?.navTheme || 'light') as AppNavTheme;
+  syncThemeDocumentAssets(navTheme);
+
   return {
     menuItemRender: (item, dom) => {
       if (item.path) {
@@ -112,10 +118,6 @@ export const layout: RunTimeLayoutConfig = ({
       return dom;
     },
     actionsRender: () => {
-      // `locale: false` opts out of the language switcher. ProLayout's own
-      // `locale` prop is a locale string, so narrow to the boolean toggle here.
-      const localeEnabled =
-        (initialState?.settings as { locale?: boolean })?.locale !== false;
       return [
         <GithubLink key="github" />,
         <ThemeToggle
@@ -123,14 +125,14 @@ export const layout: RunTimeLayoutConfig = ({
           navTheme={initialState?.settings?.navTheme as AppNavTheme | undefined}
           onChange={(theme) => {
             persistNavTheme(theme);
+            syncThemeDocumentAssets(theme);
             setInitialState((s) => ({
               ...s,
               settings: { ...s?.settings, navTheme: theme },
             }));
           }}
         />,
-        localeEnabled && <LangDropdown key="lang" />,
-      ].filter(Boolean);
+      ];
     },
     avatarProps: {
       src: initialState?.currentUser?.avatar,
@@ -150,19 +152,6 @@ export const layout: RunTimeLayoutConfig = ({
         );
       }
     },
-    links: isDev
-      ? [
-          <a
-            key="legacy"
-            href="http://127.0.0.1:5000/"
-            target="_blank"
-            rel="noreferrer"
-          >
-            <LinkOutlined />
-            <span>旧版前端</span>
-          </a>,
-        ]
-      : [],
     // Replace ProLayout's default ErrorBoundary with our offline-aware version,
     // so chunk load errors show friendly messages instead of "Something went wrong."
     ErrorBoundary,
@@ -186,6 +175,9 @@ export const layout: RunTimeLayoutConfig = ({
               }}
               settings={initialState?.settings}
               onSettingChange={(settings) => {
+                const nextTheme = (settings.navTheme || 'light') as AppNavTheme;
+                persistNavTheme(nextTheme);
+                syncThemeDocumentAssets(nextTheme);
                 setInitialState((s) => ({
                   ...s,
                   settings,
@@ -197,6 +189,10 @@ export const layout: RunTimeLayoutConfig = ({
       );
     },
     ...initialState?.settings,
+    logo:
+      initialState?.settings?.navTheme === 'realDark'
+        ? '/logo-dark.svg'
+        : '/logo-light.svg',
   };
 };
 

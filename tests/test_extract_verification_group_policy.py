@@ -17,6 +17,13 @@ class ExtractVerificationGroupPolicyTests(unittest.TestCase):
         with self.app.app_context():
             clear_login_attempts()
 
+        graph_token_patcher = patch(
+            "outlook_web.services.graph.get_access_token_graph_result",
+            return_value={"success": True, "scope": "Mail.Read"},
+        )
+        graph_token_patcher.start()
+        self.addCleanup(graph_token_patcher.stop)
+
     def _login(self, client):
         resp = client.post("/login", json={"password": "testpass123"})
         self.assertEqual(resp.status_code, 200)
@@ -184,8 +191,13 @@ class ExtractVerificationGroupPolicyTests(unittest.TestCase):
         data = resp.get_json().get("data", {})
         self.assertEqual(data.get("verification_code"), "1234")
 
+    @patch("outlook_web.services.graph.get_email_detail_graph", return_value=None)
     @patch("outlook_web.services.graph.get_emails_graph")
-    def test_web_extract_group_ai_legacy_fields_do_not_block(self, mock_get_emails_graph):
+    def test_web_extract_group_ai_legacy_fields_do_not_block(
+        self,
+        mock_get_emails_graph,
+        _mock_get_email_detail_graph,
+    ):
         group_id = self._create_group_with_policy(length="6-6", regex="", ai_enabled=1, ai_model="")
         email_addr = self._create_outlook_account(group_id)
         mock_get_emails_graph.return_value = {

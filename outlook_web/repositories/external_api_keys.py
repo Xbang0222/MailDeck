@@ -116,7 +116,6 @@ def _serialize_row(row: Any) -> dict[str, Any]:
         "name": row["name"] or "",
         "enabled": bool(row["enabled"]),
         "allowed_emails": allowed_emails,
-        "pool_access": bool(row["pool_access"]),
         "api_key_masked": _mask_secret_value(api_key_plain) if api_key_plain else "",
         "expires_at": expires_at,
         "expired": _is_expired(expires_at),
@@ -129,7 +128,7 @@ def _serialize_row(row: Any) -> dict[str, Any]:
 def list_external_api_keys(*, include_disabled: bool = True) -> list[dict[str, Any]]:
     db = get_db()
     sql = """
-        SELECT id, name, api_key_encrypted, allowed_emails_json, pool_access,
+        SELECT id, name, api_key_encrypted, allowed_emails_json,
                enabled, expires_at, last_used_at, created_at, updated_at
         FROM external_api_keys
     """
@@ -145,7 +144,7 @@ def get_external_api_key_by_id(key_id: int) -> dict[str, Any] | None:
     db = get_db()
     row = db.execute(
         """
-        SELECT id, name, api_key_encrypted, allowed_emails_json, pool_access,
+        SELECT id, name, api_key_encrypted, allowed_emails_json,
                enabled, expires_at, last_used_at, created_at, updated_at
         FROM external_api_keys
         WHERE id = ?
@@ -160,7 +159,6 @@ def create_external_api_key(
     name: str,
     api_key: str,
     allowed_emails: Iterable[str] | None = None,
-    pool_access: bool = False,
     enabled: bool = True,
     expires_at: str | None = None,
     commit: bool = True,
@@ -170,16 +168,15 @@ def create_external_api_key(
         db,
         """
         INSERT INTO external_api_keys (
-            name, api_key_encrypted, allowed_emails_json, pool_access,
+            name, api_key_encrypted, allowed_emails_json,
             enabled, expires_at, updated_at
         )
-        VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+        VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
         """,
         (
             str(name or "").strip(),
             encrypt_data(str(api_key or "").strip()),
             _allowed_emails_json(allowed_emails),
-            1 if _coerce_bool(pool_access, False) else 0,
             1 if _coerce_bool(enabled, True) else 0,
             _normalize_expires_at(expires_at),
         ),
@@ -196,7 +193,6 @@ def update_external_api_key(
     name: str | None = None,
     api_key: str | None = None,
     allowed_emails: Iterable[str] | None = None,
-    pool_access: bool | None = None,
     enabled: bool | None = None,
     expires_at: str | None = None,
     commit: bool = True,
@@ -213,7 +209,6 @@ def update_external_api_key(
         SET name = ?,
             api_key_encrypted = ?,
             allowed_emails_json = ?,
-            pool_access = ?,
             enabled = ?,
             expires_at = ?,
             updated_at = CURRENT_TIMESTAMP
@@ -230,12 +225,6 @@ def update_external_api_key(
                 ).fetchone()["api_key_encrypted"]
             ),
             _allowed_emails_json(existing["allowed_emails"] if allowed_emails is None else allowed_emails),
-            int(
-                _coerce_bool(
-                    existing["pool_access"] if pool_access is None else pool_access,
-                    bool(existing["pool_access"]),
-                )
-            ),
             int(
                 _coerce_bool(
                     existing["enabled"] if enabled is None else enabled,
@@ -269,7 +258,6 @@ def replace_external_api_keys(items: list[dict[str, Any]], *, commit: bool = Tru
         name = str(raw_item.get("name") or "").strip()
         api_key = raw_item.get("api_key")
         allowed_emails = raw_item.get("allowed_emails")
-        pool_access = _coerce_bool(raw_item.get("pool_access", False), False)
         enabled = _coerce_bool(raw_item.get("enabled", True), True)
         expires_at = _normalize_expires_at(raw_item.get("expires_at"))
 
@@ -278,7 +266,6 @@ def replace_external_api_keys(items: list[dict[str, Any]], *, commit: bool = Tru
                 name=name,
                 api_key=str(api_key or "").strip(),
                 allowed_emails=_parse_allowed_emails(allowed_emails),
-                pool_access=pool_access,
                 enabled=enabled,
                 expires_at=expires_at,
                 commit=False,
@@ -297,7 +284,6 @@ def replace_external_api_keys(items: list[dict[str, Any]], *, commit: bool = Tru
             name=name,
             api_key=None if api_key in (None, "") and existing.get("api_key_masked") else api_key,
             allowed_emails=_parse_allowed_emails(allowed_emails) if allowed_emails is not None else existing["allowed_emails"],
-            pool_access=pool_access,
             enabled=enabled,
             expires_at=expires_at,
             commit=False,
@@ -333,7 +319,7 @@ def find_external_api_key_by_plaintext(provided_key: str) -> dict[str, Any] | No
 
     db = get_db()
     rows = db.execute("""
-        SELECT id, name, api_key_encrypted, allowed_emails_json, pool_access,
+        SELECT id, name, api_key_encrypted, allowed_emails_json,
                enabled, expires_at, last_used_at, created_at, updated_at
         FROM external_api_keys
         WHERE enabled = 1

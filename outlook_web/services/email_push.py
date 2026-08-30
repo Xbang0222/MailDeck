@@ -205,13 +205,12 @@ def send_test_email() -> str:
     recipient = get_saved_notification_recipient()
     send_email_message(
         recipient=recipient,
-        subject="[Outlook Email Plus] 测试邮件",
+        subject="[MailDeck] 测试邮件",
         text_body=(
-            "这是一封 Outlook Email Plus 业务通知测试邮件。\n\n"
-            "如果你收到这封邮件，说明当前项目中的邮件通知链路已经可以正常发送。"
+            "这是一封 MailDeck 业务通知测试邮件。\n\n" "如果你收到这封邮件，说明当前项目中的邮件通知链路已经可以正常发送。"
         ),
         html_body=(
-            "<p>这是一封 <strong>Outlook Email Plus</strong> 业务通知测试邮件。</p>"
+            "<p>这是一封 <strong>MailDeck</strong> 业务通知测试邮件。</p>"
             "<p>如果你收到这封邮件，说明当前项目中的邮件通知链路已经可以正常发送。</p>"
         ),
     )

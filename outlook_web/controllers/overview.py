@@ -40,11 +40,6 @@ def api_get_overview_external_api() -> Any:
 
 
 @login_required
-def api_get_overview_pool() -> Any:
-    return jsonify(overview_repo.get_pool_stats())
-
-
-@login_required
 def api_get_overview_activity() -> Any:
     return jsonify(overview_repo.get_activity_stats())
 

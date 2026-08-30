@@ -13,7 +13,7 @@ from dotenv import load_dotenv
 
 
 def ensure_env_file():
-    """确保 .env 文件存在且 SECRET_KEY 已正确配置"""
+    """确保 .env 存在，并为首次本地启动生成安全凭据。"""
     env_file = ".env"
     env_example = ".env.example"
 
@@ -30,57 +30,61 @@ def ensure_env_file():
     with open(env_file, "r", encoding="utf-8") as f:
         lines = f.readlines()
 
-    # 3. 检查 SECRET_KEY 是否需要生成
-    secret_key_line_index = -1
-    current_secret_key = None
+    def replace_or_insert(key, value):
+        prefix = f"{key}="
+        for index, line in enumerate(lines):
+            if line.strip().startswith(prefix):
+                lines[index] = f"{prefix}{value}\n"
+                return
+        lines.insert(0, f"{prefix}{value}\n")
 
-    for i, line in enumerate(lines):
-        if line.strip().startswith("SECRET_KEY="):
-            secret_key_line_index = i
-            current_secret_key = line.split("=", 1)[1].strip()
-            break
+    values = {}
+    for line in lines:
+        if "=" not in line or line.lstrip().startswith("#"):
+            continue
+        key, value = line.split("=", 1)
+        values[key.strip()] = value.strip()
 
-    # 4. 如果 SECRET_KEY 是占位符或为空，生成新的
-    if current_secret_key in [None, "", "your-secret-key-here"]:
-        new_secret_key = secrets.token_hex(32)
+    generated = []
+    if values.get("SECRET_KEY") in {None, "", "your-secret-key-here"}:
+        replace_or_insert("SECRET_KEY", secrets.token_hex(32))
+        generated.append("SECRET_KEY")
+    if values.get("LOGIN_PASSWORD") in {
+        None,
+        "",
+        "admin123",
+        "replace-with-a-strong-password",
+    }:
+        replace_or_insert("LOGIN_PASSWORD", secrets.token_urlsafe(18))
+        generated.append("LOGIN_PASSWORD")
 
-        if secret_key_line_index >= 0:
-            lines[secret_key_line_index] = f"SECRET_KEY={new_secret_key}\n"
-        else:
-            # 如果没有找到 SECRET_KEY 行，添加到文件开头
-            lines.insert(0, f"SECRET_KEY={new_secret_key}\n")
-
-        # 写回文件
+    if generated:
         with open(env_file, "w", encoding="utf-8") as f:
             f.writelines(lines)
-
-        print("=" * 60)
-        print("✅ 已自动生成新的 SECRET_KEY")
-        print(f"🔑 SECRET_KEY: {new_secret_key}")
-        print("=" * 60)
-        print("⚠️  重要提醒：")
-        print("   1. SECRET_KEY 用于加密数据库中的敏感信息")
-        print("   2. 请务必备份 .env 文件，丢失后将无法解密旧数据")
-        print("   3. 不要将 .env 文件提交到 Git 仓库")
-        print("=" * 60)
+        try:
+            os.chmod(env_file, 0o600)
+        except OSError:
+            pass
+        print(f"✅ 已生成 {', '.join(generated)} 并安全写入 {env_file}")
+        print("⚠️  请直接打开 .env 查看登录密码，并备份该文件；启动日志不会输出密钥。")
     else:
-        print(f"✅ 使用现有的 SECRET_KEY（已保护数据安全）")
+        print("✅ 使用现有的安全凭据")
 
 
-# 初始化环境文件
-ensure_env_file()
+def main():
+    """初始化本地环境并以前台模式运行应用。"""
+    ensure_env_file()
+    load_dotenv()
 
-# 加载 .env 文件中的环境变量
-load_dotenv()
+    if not os.getenv("SECRET_KEY") or not os.getenv("LOGIN_PASSWORD"):
+        print("❌ 错误：SECRET_KEY 或 LOGIN_PASSWORD 环境变量未设置")
+        raise SystemExit(1)
 
-# 确保环境变量已加载
-if not os.getenv("SECRET_KEY"):
-    print("❌ 错误：SECRET_KEY 环境变量未设置")
-    sys.exit(1)
-
-# 直接运行 web_outlook_app.py
-if __name__ == "__main__":
     # 使用 exec 运行 web_outlook_app.py，保持 __name__ == "__main__"
     with open("web_outlook_app.py", "r", encoding="utf-8") as f:
         code = f.read()
     exec(code, {"__name__": "__main__", "__file__": "web_outlook_app.py"})
+
+
+if __name__ == "__main__":
+    main()

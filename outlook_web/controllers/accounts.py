@@ -29,8 +29,15 @@ from outlook_web.repositories.distributed_locks import (
 from outlook_web.repositories.refresh_runs import create_refresh_run, finish_refresh_run
 from outlook_web.security.auth import get_client_ip, get_user_agent, login_required
 from outlook_web.security.crypto import decrypt_data
+from outlook_web.services import account_import as account_import_service
 from outlook_web.services import graph as graph_service
 from outlook_web.services import refresh as refresh_service
+
+_HISTORICAL_ACCOUNT_PROVIDERS = frozenset({"gptmail", "temp_mail", "cloudflare_temp_mail"})
+
+
+def _is_historical_compatibility_account(provider: Any) -> bool:
+    return str(provider or "").strip().lower() in _HISTORICAL_ACCOUNT_PROVIDERS
 
 
 def sanitize_input(text: str, max_length: int = 500) -> str:
@@ -55,17 +62,6 @@ def sanitize_input(text: str, max_length: int = 500) -> str:
     return text
 
 
-def _parse_bool_flag(value: Any, default: bool = False) -> bool:
-    """解析请求中的布尔开关，兼容 bool / 数字 / 字符串。"""
-    if value is None:
-        return default
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, (int, float)):
-        return bool(value)
-    return str(value).strip().lower() in {"1", "true", "yes", "on"}
-
-
 def _normalize_account_status(status: Any) -> Optional[str]:
     normalized_status = str(status or "").strip().lower()
     if normalized_status not in {"active", "inactive", "disabled"}:
@@ -78,44 +74,18 @@ def _build_account_import_failure_response(
     *,
     summary: dict[str, Any],
     errors: list[dict[str, Any]],
+    results: Optional[list[dict[str, Any]]] = None,
 ):
+    extra: dict[str, Any] = {"summary": summary, "errors": errors}
+    if results is not None:
+        extra["results"] = results
     return build_error_response(
         "ACCOUNT_IMPORT_FAILED",
         message,
         message_en="Account import failed",
         status=400,
-        extra={"summary": summary, "errors": errors},
+        extra=extra,
     )
-
-
-def _parse_imap_port(value: Any) -> int | None:
-    try:
-        port = int((value or "").strip() if isinstance(value, str) else value)
-    except Exception:
-        return None
-    return port if 1 <= port <= 65535 else None
-
-
-def _looks_like_imap_host(value: str) -> bool:
-    text = (value or "").strip().lower()
-    return bool(text and "." in text and "@" not in text and " " not in text)
-
-
-def _is_outlook_basic_auth_target(email_addr: str, host: str = "", provider_key: str = "") -> bool:
-    from outlook_web.services.providers import infer_provider_from_email
-
-    inferred_provider = infer_provider_from_email(email_addr)
-    normalized_host = (host or "").strip().lower()
-    normalized_provider = (provider_key or "").strip().lower()
-    return (
-        inferred_provider == "outlook"
-        or normalized_provider == "outlook"
-        or normalized_host in {"outlook.live.com", "outlook.office365.com"}
-    )
-
-
-def _outlook_basic_auth_import_error() -> str:
-    return "Outlook 邮箱不支持 IMAP Basic Auth 直连（包括 custom host 导入），请使用 4 段 OAuth 格式：邮箱----密码----client_id----refresh_token"
 
 
 # ==================== 账号基础 CRUD API ====================
@@ -301,30 +271,56 @@ def api_get_account(account_id: int) -> Any:
 
 @login_required
 def api_add_account() -> Any:
-    """添加账号"""
-    data = request.json or {}
-    account_str = data.get("account_string", "")
-    group_id = data.get("group_id", 1)
-    provider = (data.get("provider") or "outlook").strip().lower()
-    custom_imap_host = (data.get("imap_host") or "").strip()
-    custom_imap_port = data.get("imap_port")
-    add_to_pool = _parse_bool_flag(data.get("add_to_pool"), default=False)
+    """导入 Microsoft 账号；支持结构化字段与四字段文本。"""
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return build_error_response(
+            "ACCOUNT_IMPORT_PAYLOAD_INVALID",
+            "请求体必须是 JSON 对象",
+            message_en="Request body must be a JSON object",
+            status=400,
+        )
 
-    if not account_str:
+    structured_accounts_supplied = "accounts" in data
+    account_str = data.get("account_string", "")
+    provider = str(data.get("provider") or "outlook").strip().lower()
+    if not structured_accounts_supplied and not account_str:
         return build_error_response(
             "ACCOUNT_IMPORT_INPUT_REQUIRED",
             "请输入账号信息",
             message_en="Please enter account information",
+            status=400,
+        )
+    if provider not in {"outlook", "microsoft"}:
+        return build_error_response(
+            "ACCOUNT_IMPORT_PROVIDER_UNSUPPORTED",
+            "MailDeck 仅支持 Microsoft / Outlook 账号导入",
+            message_en="MailDeck only imports Microsoft / Outlook accounts",
+            status=400,
         )
 
-    # FD-00006: auto 模式允许 group_id=null（自动分组），需在分组校验前分流
-    if provider == "auto":
-        return _handle_auto_import(data, add_to_pool=add_to_pool)
+    raw_group_id = data.get("group_id")
+    if raw_group_id is None or (isinstance(raw_group_id, str) and not raw_group_id.strip()):
+        group_id = groups_repo.get_default_group_id()
+    else:
+        try:
+            group_id = int(raw_group_id)
+        except (TypeError, ValueError):
+            return build_error_response(
+                "GROUP_ID_INVALID",
+                "分组 ID 无效",
+                message_en="Invalid group ID",
+                status=400,
+            )
 
-    # 校验分组
     target_group = groups_repo.get_group_by_id(group_id)
     if not target_group:
-        return build_error_response("GROUP_NOT_FOUND", "分组不存在", message_en="Group not found", status=404)
+        return build_error_response(
+            "GROUP_NOT_FOUND",
+            "分组不存在",
+            message_en="Group not found",
+            status=404,
+        )
     if target_group.get("is_system"):
         return build_error_response(
             "SYSTEM_GROUP_PROTECTED",
@@ -333,996 +329,86 @@ def api_add_account() -> Any:
             status=403,
         )
 
-    def sanitize_credential_field(value: Any, max_length: int) -> str:
-        if value is None:
-            return ""
-        text = str(value)
-        text = text.replace("\r", "").replace("\n", "").replace("\t", "")
-        text = text.strip()
-        if len(text) > max_length:
-            text = text[:max_length]
-        # 移除不可见控制字符
-        text = "".join(ch for ch in text if ch.isprintable())
-        return text
-
-    def parse_account_string(line: str) -> Optional[Dict[str, str]]:
-        """解析账号字符串（格式：email----password----client_id----refresh_token）"""
-        parts = line.strip().split("----")
-        if len(parts) >= 4:
-            return {
-                "email": parts[0].strip(),
-                "password": parts[1],
-                "client_id": parts[2].strip(),
-                # refresh_token 可能包含 '----'，这里把剩余部分合并回去
-                "refresh_token": "----".join(parts[3:]).strip(),
-            }
-        return None
-
-    def is_comment_line(line: str) -> bool:
-        return bool(line) and line.lstrip().startswith("#")
-
-    # 支持批量导入（多行）+ 逐行校验与错误定位
-    raw_lines = account_str.splitlines()
-    imported = 0
-    failed = 0
-    errors: List[Dict[str, Any]] = []
-    errors_total = 0
-    max_error_details = 50
-
-    db = get_db()
-
-    # -------------------- IMAP provider 导入分支 --------------------
-    # 对齐：PRD-00005 / FD-00005 / TDD-00005
-    # 约束：不改动 Outlook 旧格式；IMAP 账号使用 client_id/refresh_token 空字符串占位（DB NOT NULL 约束不变）。
-    if provider and provider != "outlook":
-        from outlook_web.services.providers import MAIL_PROVIDERS
-
-        provider_cfg = MAIL_PROVIDERS.get(provider, {})
-        default_imap_host = (provider_cfg.get("imap_host") or "").strip()
-        default_imap_port = int(provider_cfg.get("imap_port") or 993)
-
-        # custom 可从 request body 提供全局 host/port（兼容前端“自定义 IMAP 配置”输入）
-        if provider == "custom":
-            if custom_imap_port is None or str(custom_imap_port).strip() == "":
-                custom_port_val = 993
-            else:
-                custom_port_val = _parse_imap_port(custom_imap_port)
-                if custom_port_val is None:
-                    return build_error_response(
-                        "INVALID_PARAM",
-                        "自定义 IMAP 端口无效，应为 1-65535",
-                        message_en="Custom IMAP port is invalid. Expected 1-65535",
-                        status=400,
-                    )
-        else:
-            custom_port_val = None
-
-        for line_no, raw in enumerate(raw_lines, start=1):
-            line = (raw or "").strip()
-            if not line or is_comment_line(line):
-                continue
-
-            parts = [p.strip() for p in line.split("----")]
-            email_addr = sanitize_credential_field(parts[0] if len(parts) > 0 else "", 320)
-            imap_pwd = sanitize_credential_field(parts[1] if len(parts) > 1 else "", 500)
-
-            if len(parts) < 2 or not email_addr or not imap_pwd:
-                failed += 1
-                errors_total += 1
-                if len(errors) < max_error_details:
-                    errors.append(
-                        {
-                            "line": line_no,
-                            "email": email_addr,
-                            "error": "格式错误，应为：邮箱----IMAP授权码/应用密码（custom 可包含 host/port）",
-                        }
-                    )
-                continue
-
-            # 基础邮箱格式校验
-            if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email_addr):
-                failed += 1
-                errors_total += 1
-                if len(errors) < max_error_details:
-                    errors.append(
-                        {
-                            "line": line_no,
-                            "email": email_addr,
-                            "error": "邮箱格式不正确",
-                        }
-                    )
-                continue
-
-            imap_host = default_imap_host
-            imap_port = default_imap_port
-
-            if provider == "custom":
-                # 兼容两类输入：
-                # 1) 5 段（导出格式）：email----imap_password----custom----imap_host----imap_port
-                # 2) 4 段（文本批量）：email----imap_password----imap_host----imap_port
-                # 3) 2 段（配合输入框）：email----imap_password（host/port 从 request body 取）
-                if len(parts) >= 5 and (parts[2] or "").strip().lower() == "custom":
-                    imap_host = (parts[3] or "").strip()
-                    raw_port = (parts[4] or "").strip()
-                    if not raw_port:
-                        failed += 1
-                        errors_total += 1
-                        if len(errors) < max_error_details:
-                            errors.append(
-                                {
-                                    "line": line_no,
-                                    "email": email_addr,
-                                    "error": "custom 5段格式缺少 IMAP 端口",
-                                }
-                            )
-                        continue
-                    imap_port = _parse_imap_port(raw_port)
-                    if imap_port is None:
-                        failed += 1
-                        errors_total += 1
-                        if len(errors) < max_error_details:
-                            errors.append(
-                                {
-                                    "line": line_no,
-                                    "email": email_addr,
-                                    "error": "custom IMAP 端口无效，应为 1-65535",
-                                }
-                            )
-                        continue
-                elif len(parts) >= 4:
-                    imap_host = (parts[2] or "").strip()
-                    raw_port = (parts[3] or "").strip()
-                    if not raw_port:
-                        failed += 1
-                        errors_total += 1
-                        if len(errors) < max_error_details:
-                            errors.append(
-                                {
-                                    "line": line_no,
-                                    "email": email_addr,
-                                    "error": "custom 4段格式缺少 IMAP 端口",
-                                }
-                            )
-                        continue
-                    imap_port = _parse_imap_port(raw_port)
-                    if imap_port is None:
-                        failed += 1
-                        errors_total += 1
-                        if len(errors) < max_error_details:
-                            errors.append(
-                                {
-                                    "line": line_no,
-                                    "email": email_addr,
-                                    "error": "custom IMAP 端口无效，应为 1-65535",
-                                }
-                            )
-                        continue
-                else:
-                    imap_host = custom_imap_host
-                    imap_port = custom_port_val if custom_port_val is not None else 993
-
-                if not imap_host:
-                    failed += 1
-                    errors_total += 1
-                    if len(errors) < max_error_details:
-                        errors.append(
-                            {
-                                "line": line_no,
-                                "email": email_addr,
-                                "error": "自定义 IMAP 必须提供服务器地址（imap_host）",
-                            }
-                        )
-                    continue
-            else:
-                # 兼容导出格式：email----imap_password----provider
-                if len(parts) >= 3:
-                    line_provider = (parts[2] or "").strip().lower()
-                    if line_provider and line_provider != provider:
-                        # 明确不一致：提示用户切换 provider 或修正文本
-                        failed += 1
-                        errors_total += 1
-                        if len(errors) < max_error_details:
-                            errors.append(
-                                {
-                                    "line": line_no,
-                                    "email": email_addr,
-                                    "error": f"provider 不匹配：当前选择 {provider}，文本为 {line_provider}",
-                                }
-                            )
-                        continue
-
-                if not imap_host:
-                    failed += 1
-                    errors_total += 1
-                    if len(errors) < max_error_details:
-                        errors.append(
-                            {
-                                "line": line_no,
-                                "email": email_addr,
-                                "error": "未找到该 provider 的默认 IMAP 配置，请使用自定义 IMAP",
-                            }
-                        )
-                    continue
-
-            if _is_outlook_basic_auth_target(email_addr, imap_host, provider):
-                failed += 1
-                errors_total += 1
-                if len(errors) < max_error_details:
-                    errors.append(
-                        {
-                            "line": line_no,
-                            "email": email_addr,
-                            "error": _outlook_basic_auth_import_error(),
-                        }
-                    )
-                continue
-
-            ok = accounts_repo.add_account(
-                email_addr,
-                password="",
-                client_id="",
-                refresh_token="",
-                group_id=group_id,
-                remark="",
-                account_type="imap",
-                provider=provider,
-                imap_host=imap_host,
-                imap_port=imap_port,
-                imap_password=imap_pwd,
-                add_to_pool=add_to_pool,
-                db=db,
-                commit=False,
-            )
-            if ok:
-                imported += 1
-                continue
-
-            failed += 1
-            errors_total += 1
-            reason = "写入失败"
-            try:
-                exists = db.execute("SELECT 1 FROM accounts WHERE email = ? LIMIT 1", (email_addr,)).fetchone()
-                if exists:
-                    reason = "邮箱已存在"
-            except Exception:
-                pass
-            if len(errors) < max_error_details:
-                errors.append({"line": line_no, "email": email_addr, "error": reason})
-
-        summary = {
+    duplicate_strategy = data.get(
+        "duplicate_strategy",
+        data.get("conflict_strategy", "skip"),
+    )
+    try:
+        import_kwargs: dict[str, Any] = {
             "group_id": group_id,
-            "total_lines": len(raw_lines),
-            "imported": imported,
-            "failed": failed,
-            "errors_total": errors_total,
-            "errors_returned": len(errors),
-            "errors_truncated": errors_total > len(errors),
+            "account_string": account_str,
+            "duplicate_strategy": duplicate_strategy,
+            "db": get_db(),
         }
-
-        message = f"导入完成：成功 {imported} 个，失败 {failed} 个"
-
-        if imported > 0:
-            try:
-                db.commit()
-            except Exception:
-                try:
-                    db.rollback()
-                except Exception:
-                    pass
-                return build_error_response(
-                    "ACCOUNT_IMPORT_DB_WRITE_FAILED",
-                    "数据库写入失败，请重试",
-                    message_en="Database write failed. Please try again",
-                    status=500,
-                )
-            log_audit(
-                "import",
-                "account",
-                None,
-                f"{message}，目标分组ID={group_id}，provider={provider}",
-            )
-            return jsonify(
-                {
-                    "success": True,
-                    "message": message,
-                    "summary": summary,
-                    "errors": errors,
-                }
-            )
-
-        return _build_account_import_failure_response(message, summary=summary, errors=errors)
-
-    # -------------------- Outlook（旧格式）导入分支：保持现有逻辑完全不动 --------------------
-    for line_no, raw in enumerate(raw_lines, start=1):
-        line = (raw or "").strip()
-        if not line:
-            continue
-        if is_comment_line(line):
-            continue
-
-        parsed = parse_account_string(line)
-        if not parsed:
-            failed += 1
-            errors_total += 1
-            if len(errors) < max_error_details:
-                errors.append(
-                    {
-                        "line": line_no,
-                        "error": "格式错误，应为：邮箱----密码----client_id----refresh_token",
-                    }
-                )
-            continue
-
-        email_addr = sanitize_credential_field(parsed.get("email"), 320)
-        password = sanitize_credential_field(parsed.get("password"), 500)
-        client_id = sanitize_credential_field(parsed.get("client_id"), 200)
-        refresh_token = sanitize_credential_field(parsed.get("refresh_token"), 4096)
-
-        if not email_addr or not client_id or not refresh_token:
-            failed += 1
-            errors_total += 1
-            if len(errors) < max_error_details:
-                errors.append(
-                    {
-                        "line": line_no,
-                        "email": email_addr,
-                        "error": "邮箱、Client ID、Refresh Token 不能为空",
-                    }
-                )
-            continue
-
-        # 基础邮箱格式校验
-        if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email_addr):
-            failed += 1
-            errors_total += 1
-            if len(errors) < max_error_details:
-                errors.append({"line": line_no, "email": email_addr, "error": "邮箱格式不正确"})
-            continue
-
-        ok = accounts_repo.add_account(
-            email_addr,
-            password,
-            client_id,
-            refresh_token,
-            group_id,
-            add_to_pool=add_to_pool,
-            db=db,
-            commit=False,
+        if structured_accounts_supplied:
+            import_kwargs["accounts"] = data.get("accounts")
+        import_result = account_import_service.import_microsoft_accounts(
+            **import_kwargs,
         )
-        if ok:
-            imported += 1
-            continue
-
-        failed += 1
-        errors_total += 1
-        reason = "写入失败"
-        try:
-            exists = db.execute("SELECT 1 FROM accounts WHERE email = ? LIMIT 1", (email_addr,)).fetchone()
-            if exists:
-                reason = "邮箱已存在"
-        except Exception:
-            pass
-        if len(errors) < max_error_details:
-            errors.append({"line": line_no, "email": email_addr, "error": reason})
-
-    summary = {
-        "group_id": group_id,
-        "total_lines": len(raw_lines),
-        "imported": imported,
-        "failed": failed,
-        "errors_total": errors_total,
-        "errors_returned": len(errors),
-        "errors_truncated": errors_total > len(errors),
-    }
-
-    message = f"导入完成：成功 {imported} 个，失败 {failed} 个"
-
-    if imported > 0:
-        try:
-            db.commit()
-        except Exception:
-            try:
-                db.rollback()
-            except Exception:
-                pass
-            return build_error_response(
-                "ACCOUNT_IMPORT_DB_WRITE_FAILED",
-                "数据库写入失败，请重试",
-                message_en="Database write failed. Please try again",
-                status=500,
-            )
-        log_audit("import", "account", None, f"{message}，目标分组ID={group_id}")
-        return jsonify({"success": True, "message": message, "summary": summary, "errors": errors})
-
-    return _build_account_import_failure_response(message, summary=summary, errors=errors)
-
-
-@login_required
-def api_get_providers() -> Any:
-    """返回邮箱提供商列表，用于前端下拉选择（PRD-00005 / TDD-00005）"""
-    from outlook_web.services.providers import get_provider_list
-
-    return jsonify({"success": True, "providers": get_provider_list()})
-
-
-# ==================== Auto 混合导入 (FD-00006) ====================
-
-
-def _detect_line_type(
-    line: str,
-    fallback_host: str = "",
-    fallback_port: int = 993,
-) -> Dict[str, Any]:
-    """
-    根据分隔后的段数和内容特征，自动判断一行账号的类型。
-    返回 {"type", "provider", "fields", "error", "auto_group_name"}。
-    """
-    from outlook_web.services.providers import (
-        KNOWN_PROVIDER_KEYS,
-        MAIL_PROVIDERS,
-        PROVIDER_GROUP_NAME,
-        infer_provider_from_email,
-    )
-
-    parts = line.split("----")
-    n = len(parts)
-
-    def _err(msg: str) -> Dict[str, Any]:
-        return {
-            "type": "error",
-            "provider": "",
-            "fields": {},
-            "error": msg,
-            "auto_group_name": "",
-        }
-
-    # n >= 5 且 parts[2] == "custom" → 自定义 IMAP
-    if n >= 5 and (parts[2] or "").strip().lower() == "custom":
-        email = parts[0].strip()
-        imap_pwd = parts[1].strip()
-        host = (parts[3] or "").strip()
-        raw_port = (parts[4] or "").strip()
-        if not email or not imap_pwd or not host:
-            return _err("custom 5段格式缺少必要字段")
-        if not raw_port:
-            return _err("custom 5段格式缺少 IMAP 端口")
-        port = _parse_imap_port(raw_port)
-        if port is None:
-            return _err("custom IMAP 端口无效，应为 1-65535")
-        if _is_outlook_basic_auth_target(email, host, "custom"):
-            return _err(_outlook_basic_auth_import_error())
-        return {
-            "type": "imap",
-            "provider": "custom",
-            "fields": {
-                "email": email,
-                "imap_password": imap_pwd,
-                "imap_host": host,
-                "imap_port": port,
-            },
-            "error": None,
-            "auto_group_name": PROVIDER_GROUP_NAME.get("custom", "自定义IMAP"),
-        }
-
-    if n == 4:
-        email = parts[0].strip()
-        imap_pwd = parts[1].strip()
-        host = (parts[2] or "").strip()
-        raw_port = (parts[3] or "").strip()
-        if _looks_like_imap_host(host):
-            if not email or not imap_pwd:
-                return _err("4段格式缺少邮箱或密码")
-            if not raw_port:
-                return _err("custom 4段格式缺少 IMAP 端口")
-            port = _parse_imap_port(raw_port)
-            if port is None:
-                return _err("custom IMAP 端口无效，应为 1-65535")
-            if _is_outlook_basic_auth_target(email, host, "custom"):
-                return _err(_outlook_basic_auth_import_error())
-            return {
-                "type": "imap",
-                "provider": "custom",
-                "fields": {
-                    "email": email,
-                    "imap_password": imap_pwd,
-                    "imap_host": host,
-                    "imap_port": port,
-                },
-                "error": None,
-                "auto_group_name": PROVIDER_GROUP_NAME.get("custom", "自定义IMAP"),
-            }
-
-    # n >= 4 → Outlook（OAuth）
-    if n >= 4:
-        email = parts[0].strip()
-        password = parts[1].strip()
-        client_id = parts[2].strip()
-        refresh_token = "----".join(parts[3:]).strip()
-        if not email or not client_id or not refresh_token:
-            return _err("Outlook 格式缺少 client_id 或 refresh_token")
-        return {
-            "type": "outlook",
-            "provider": "outlook",
-            "fields": {
-                "email": email,
-                "password": password,
-                "client_id": client_id,
-                "refresh_token": refresh_token,
-            },
-            "error": None,
-            "auto_group_name": PROVIDER_GROUP_NAME.get("outlook", "Outlook"),
-        }
-
-    # n == 3 → 检查第3段是否为已知 provider
-    if n == 3:
-        email = parts[0].strip()
-        imap_pwd = parts[1].strip()
-        prov = (parts[2] or "").strip().lower()
-        if not email or not imap_pwd:
-            return _err("3段格式缺少邮箱或密码")
-        if prov not in KNOWN_PROVIDER_KEYS:
-            return _err(f"未知的 provider: {prov}")
-        if prov == "outlook":
-            return _err("Outlook 三段格式不支持密码直连，请使用 4 段 OAuth 格式：邮箱----密码----client_id----refresh_token")
-        cfg = MAIL_PROVIDERS.get(prov, {})
-        host = cfg.get("imap_host", "")
-        port = int(cfg.get("imap_port", 993))
-        if prov == "custom":
-            return _err("3段格式不支持 custom（需要5段包含 host/port）")
-        return {
-            "type": "imap",
-            "provider": prov,
-            "fields": {
-                "email": email,
-                "imap_password": imap_pwd,
-                "imap_host": host,
-                "imap_port": port,
-            },
-            "error": None,
-            "auto_group_name": PROVIDER_GROUP_NAME.get(prov, prov),
-        }
-
-    # n == 2 → 域名推断
-    if n == 2:
-        email = parts[0].strip()
-        imap_pwd = parts[1].strip()
-        if not email or not imap_pwd:
-            return _err("2段格式缺少邮箱或密码")
-        prov = infer_provider_from_email(email)
-        if prov:
-            if prov == "outlook":
-                return _err(
-                    "Outlook 两段格式不支持密码直连，请使用 4 段 OAuth 格式：邮箱----密码----client_id----refresh_token"
-                )
-            cfg = MAIL_PROVIDERS.get(prov, {})
-            host = cfg.get("imap_host", "")
-            port = int(cfg.get("imap_port", 993))
-            return {
-                "type": "imap",
-                "provider": prov,
-                "fields": {
-                    "email": email,
-                    "imap_password": imap_pwd,
-                    "imap_host": host,
-                    "imap_port": port,
-                },
-                "error": None,
-                "auto_group_name": PROVIDER_GROUP_NAME.get(prov, prov),
-            }
-        # 推断失败 → custom 兜底
-        if fallback_host:
-            return {
-                "type": "imap",
-                "provider": "custom",
-                "fields": {
-                    "email": email,
-                    "imap_password": imap_pwd,
-                    "imap_host": fallback_host,
-                    "imap_port": fallback_port,
-                },
-                "error": None,
-                "auto_group_name": PROVIDER_GROUP_NAME.get("custom", "自定义IMAP"),
-            }
-        return _err("未知域名且未提供兜底 IMAP 服务器地址")
-
-    # n == 1 → 临时邮箱
-    if n == 1:
-        email = parts[0].strip()
-        if not email or "@" not in email:
-            return _err("无法解析的行")
-        if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email):
-            return _err("邮箱格式不正确")
-        return {
-            "type": "temp_mail",
-            "provider": "temp_mail",
-            "fields": {"email": email},
-            "error": None,
-            "auto_group_name": PROVIDER_GROUP_NAME.get("temp_mail", "临时邮箱"),
-        }
-
-    return _err("无法解析的行")
-
-
-def _resolve_auto_group(
-    provider: str,
-    group_cache: Dict[str, int],
-    groups_created: List[str],
-) -> int:
-    """根据 provider 查找或创建分组，使用缓存避免重复查询。"""
-    from outlook_web.services.providers import PROVIDER_GROUP_NAME
-
-    if provider in group_cache:
-        return group_cache[provider]
-
-    group_name = PROVIDER_GROUP_NAME.get(provider, provider)
-    existing = groups_repo.get_group_by_name(group_name)
-    if existing:
-        group_cache[provider] = existing["id"]
-        return existing["id"]
-
-    new_id = groups_repo.add_group(group_name)
-    if new_id:
-        group_cache[provider] = new_id
-        groups_created.append(group_name)
-        return new_id
-
-    # 创建失败时尝试再次查找（可能并发创建）
-    existing = groups_repo.get_group_by_name(group_name)
-    if existing:
-        group_cache[provider] = existing["id"]
-        return existing["id"]
-
-    # 兜底：使用默认分组
-    default_id = groups_repo.get_default_group_id()
-    group_cache[provider] = default_id
-    return default_id
-
-
-def _overwrite_account(existing: Dict, detect_result: Dict, group_id: int, add_to_pool: bool = False) -> bool:
-    """覆盖更新已存在账号的凭据字段，保留 remark/tags/status。"""
-    fields: Dict[str, Any] = {"group_id": group_id}
-    d = detect_result
-    prov = d["provider"]
-    f = d["fields"]
-
-    if d["type"] == "outlook":
-        fields["password"] = f.get("password", "")
-        fields["client_id"] = f.get("client_id", "")
-        fields["refresh_token"] = f.get("refresh_token", "")
-        fields["account_type"] = "outlook"
-        fields["provider"] = "outlook"
-    elif d["type"] == "imap":
-        fields["imap_password"] = f.get("imap_password", "")
-        fields["imap_host"] = f.get("imap_host", "")
-        fields["imap_port"] = f.get("imap_port", 993)
-        fields["account_type"] = "imap"
-        fields["provider"] = prov
-
-    # 若勾选了"加入邮箱池"且该账号尚未处于 available 状态（含 NULL / claimed 等），则同步设置 pool_status
-    if add_to_pool and existing.get("pool_status") != "available":
-        fields["pool_status"] = "available"
-
-    return accounts_repo.update_account_credentials(existing["id"], **fields)
-
-
-def _handle_temp_mail_import(
-    email: str,
-    errors: List[Dict[str, Any]],
-    line_num: int,
-    temp_mail_count: int,
-    max_temp_mail: int = 20,
-) -> bool:
-    """处理临时邮箱的导入，写入 temp_emails 表。"""
-    from outlook_web.repositories import temp_emails as temp_emails_repo
-    from outlook_web.services.temp_mail_service import (
-        TEMP_MAIL_SOURCE,
-        get_temp_mail_service,
-    )
-
-    if temp_mail_count >= max_temp_mail:
-        errors.append(
-            {
-                "line": line_num,
-                "email": email,
-                "error": f"临时邮箱单次导入上限 {max_temp_mail} 个",
-                "detected_type": "temp_mail",
-            }
+    except account_import_service.AccountImportPayloadError as exc:
+        return build_error_response(
+            exc.code,
+            exc.message,
+            message_en="Invalid account import payload",
+            status=400,
         )
-        return False
-
-    # 检查是否已存在
-    existing = temp_emails_repo.get_temp_email_by_address(email)
-    if existing:
-        return True  # 已存在视为跳过（成功）
-
-    # BUG-02: 严格导入（不做本地兜底写入）
-    temp_mail_service = get_temp_mail_service()
-    try:
-        mailbox = temp_mail_service.import_user_mailbox(email, allow_local_fallback=False)
-    except Exception as exc:
-        errors.append(
-            {
-                "line": line_num,
-                "email": email,
-                "error": f"临时邮箱导入失败：{str(exc) or '上游探测失败'}",
-                "detected_type": "temp_mail",
-            }
+    except account_import_service.AccountImportStorageError:
+        return build_error_response(
+            "ACCOUNT_IMPORT_DB_WRITE_FAILED",
+            "数据库写入失败，请重试",
+            message_en="Database write failed. Please try again",
+            status=500,
         )
-        return False
 
-    actual_email = str((mailbox or {}).get("email") or "").strip() or email
-    # 导入成功后应已落库；这里做一次确认
-    if temp_emails_repo.get_temp_email_by_address(actual_email):
-        return True
-    errors.append(
-        {
-            "line": line_num,
-            "email": email,
-            "error": "临时邮箱导入失败：导入未落库",
-            "detected_type": "temp_mail",
-        }
+    summary = import_result["summary"]
+    results = import_result["results"]
+    errors = import_result["errors"]
+    message = (
+        "导入完成："
+        f"新增 {summary['imported']} 个，"
+        f"覆盖 {summary['overwritten']} 个，"
+        f"跳过 {summary['skipped']} 个，"
+        f"失败 {summary['failed']} 个"
     )
-    return False
-
-
-def _handle_auto_import(data: Dict[str, Any], *, add_to_pool: bool = False) -> Any:
-    """处理 provider="auto" 的智能混合导入。"""
-    account_str = data.get("account_string", "")
-    duplicate_strategy = (data.get("duplicate_strategy") or "skip").strip().lower()
-    if duplicate_strategy not in ("skip", "overwrite"):
-        duplicate_strategy = "skip"
-    fallback_host = (data.get("imap_host") or "").strip()
-    try:
-        fallback_port = int(data.get("imap_port") or 993)
-    except Exception:
-        fallback_port = 993
-    explicit_group_id = data.get("group_id")
-
-    # 验证显式 group_id（如果提供）
-    use_auto_group = explicit_group_id is None
-    if not use_auto_group:
-        try:
-            explicit_group_id = int(explicit_group_id)
-        except Exception:
-            explicit_group_id = None
-            use_auto_group = True
-        if explicit_group_id is not None:
-            target_group = groups_repo.get_group_by_id(explicit_group_id)
-            if not target_group:
-                return build_error_response(
-                    "GROUP_NOT_FOUND",
-                    "指定的分组不存在",
-                    message_en="Target group not found",
-                    status=404,
-                )
-            if target_group.get("is_system"):
-                return build_error_response(
-                    "SYSTEM_GROUP_PROTECTED",
-                    "不能导入到系统分组",
-                    message_en="Cannot import accounts into a system group",
-                    status=403,
-                )
-
-    raw_lines = account_str.splitlines()
-
-    # 合并续行：从其他地方复制的凭据中 refresh_token 可能包含换行符（行宽折行），
-    # splitlines() 会将其切碎；续行特征：不含 '----' 分隔符且不是注释行
-    _merged: list[str] = []
-    for _line in raw_lines:
-        _stripped = _line.strip()
-        if not _stripped:
-            continue
-        if _merged and not _merged[-1].lstrip().startswith("#") and "----" not in _stripped and not _stripped.startswith("#"):
-            _merged[-1] += _stripped
-        else:
-            _merged.append(_stripped)
-    raw_lines = _merged
-
-    imported = 0
-    skipped = 0
-    failed = 0
-    by_provider: Dict[str, Dict[str, int]] = {}
-    groups_created: List[str] = []
-    errors: List[Dict[str, Any]] = []
-    errors_total = 0
-    max_error_details = 50
-    group_cache: Dict[str, int] = {}
-    temp_mail_count = 0
-
-    for line_num, raw in enumerate(raw_lines, 1):
-        line = (raw or "").strip()
-        if not line or line.startswith("#"):
-            continue
-
-        result = _detect_line_type(line, fallback_host, fallback_port)
-
-        if result["type"] == "error":
-            failed += 1
-            errors_total += 1
-            if len(errors) < max_error_details:
-                errors.append({"line": line_num, "email": "", "error": result["error"]})
-            continue
-
-        fields = result["fields"]
-        email = fields.get("email", "").strip()
-        prov = result["provider"]
-
-        # 邮箱格式校验
-        if not email or not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email):
-            failed += 1
-            errors_total += 1
-            if len(errors) < max_error_details:
-                errors.append(
-                    {
-                        "line": line_num,
-                        "email": email,
-                        "error": "邮箱格式不正确",
-                        "detected_type": result["type"],
-                    }
-                )
-            continue
-
-        # 初始化 provider 统计
-        if prov not in by_provider:
-            by_provider[prov] = {"imported": 0, "skipped": 0, "failed": 0}
-
-        # 临时邮箱特殊处理：写入 temp_emails
-        if result["type"] == "temp_mail":
-            from outlook_web.repositories import temp_emails as temp_emails_repo
-
-            existing_temp = temp_emails_repo.get_temp_email_by_address(email)
-            if existing_temp:
-                if duplicate_strategy == "skip":
-                    skipped += 1
-                    by_provider[prov]["skipped"] += 1
-                    continue
-                # overwrite 对临时邮箱无意义（无凭据可更新），视为跳过
-                skipped += 1
-                by_provider[prov]["skipped"] += 1
-                continue
-
-            ok = _handle_temp_mail_import(email, errors, line_num, temp_mail_count)
-            if ok:
-                imported += 1
-                temp_mail_count += 1
-                by_provider[prov]["imported"] += 1
-            else:
-                failed += 1
-                errors_total += 1
-                by_provider[prov]["failed"] += 1
-            continue
-
-        # 解析分组（Outlook/IMAP）
-        if use_auto_group:
-            group_id = _resolve_auto_group(prov, group_cache, groups_created)
-        else:
-            group_id = explicit_group_id
-
-        # 检查重复
-        existing = accounts_repo.get_account_by_email(email)
-        if existing:
-            if duplicate_strategy == "skip":
-                skipped += 1
-                by_provider[prov]["skipped"] += 1
-                continue
-            elif duplicate_strategy == "overwrite":
-                ok = _overwrite_account(existing, result, group_id, add_to_pool=add_to_pool)
-                if ok:
-                    imported += 1
-                    by_provider[prov]["imported"] += 1
-                    log_audit(
-                        "overwrite",
-                        "account",
-                        str(existing["id"]),
-                        f"覆盖更新 email={email}, provider={prov}",
-                    )
-                else:
-                    failed += 1
-                    errors_total += 1
-                    by_provider[prov]["failed"] += 1
-                    if len(errors) < max_error_details:
-                        errors.append(
-                            {
-                                "line": line_num,
-                                "email": email,
-                                "error": "覆盖更新失败",
-                                "detected_type": result["type"],
-                            }
-                        )
-                continue
-
-        # 新增账号
-        if result["type"] == "outlook":
-            ok = accounts_repo.add_account(
-                email_addr=email,
-                password=fields.get("password", ""),
-                client_id=fields.get("client_id", ""),
-                refresh_token=fields.get("refresh_token", ""),
-                group_id=group_id,
-                account_type="outlook",
-                provider="outlook",
-                add_to_pool=add_to_pool,
-            )
-        elif result["type"] == "imap":
-            ok = accounts_repo.add_account(
-                email_addr=email,
-                password="",
-                client_id="",
-                refresh_token="",
-                group_id=group_id,
-                account_type="imap",
-                provider=prov,
-                imap_host=fields.get("imap_host", ""),
-                imap_port=fields.get("imap_port", 993),
-                imap_password=fields.get("imap_password", ""),
-                add_to_pool=add_to_pool,
-            )
-        else:
-            ok = False
-
-        if ok:
-            imported += 1
-            by_provider[prov]["imported"] += 1
-        else:
-            failed += 1
-            errors_total += 1
-            by_provider[prov]["failed"] += 1
-            reason = "写入失败"
-            try:
-                exists = get_db().execute("SELECT 1 FROM accounts WHERE email = ? LIMIT 1", (email,)).fetchone()
-                if exists:
-                    reason = "邮箱已存在"
-            except Exception:
-                pass
-            if len(errors) < max_error_details:
-                errors.append(
-                    {
-                        "line": line_num,
-                        "email": email,
-                        "error": reason,
-                        "detected_type": result["type"],
-                    }
-                )
-
-    summary = {
-        "mode": "auto",
-        "total_lines": len(raw_lines),
-        "imported": imported,
-        "skipped": skipped,
-        "failed": failed,
-        "by_provider": by_provider,
-        "groups_created": groups_created,
-        "duplicate_strategy": duplicate_strategy,
-        "errors_total": errors_total,
-        "errors_returned": len(errors),
-        "errors_truncated": errors_total > len(errors),
-    }
-
-    success = imported > 0 or skipped > 0
-    message = f"混合导入完成：成功 {imported} 个，跳过 {skipped} 个，失败 {failed} 个"
-
-    if imported > 0 or skipped > 0:
+    successful = summary["imported"] + summary["overwritten"] + summary["skipped"]
+    if successful > 0:
         log_audit(
             "import",
             "account",
             None,
-            f"{message}，mode=auto，duplicate_strategy={duplicate_strategy}",
+            (
+                f"{message}，mode={summary['mode']}，目标分组ID={group_id}，"
+                f"duplicate_strategy={summary['duplicate_strategy']}"
+            ),
+        )
+        return jsonify(
+            {
+                "success": True,
+                "message": message,
+                "summary": summary,
+                "results": results,
+                "errors": errors,
+            }
         )
 
-    return jsonify({"success": success, "message": message, "summary": summary, "errors": errors})
+    return _build_account_import_failure_response(
+        message,
+        summary=summary,
+        results=results,
+        errors=errors,
+    )
 
 
 @login_required
 def api_update_account(account_id: int) -> Any:
-    """更新账号（邮箱池管理的 CF 临时邮箱不允许手动编辑）"""
-    # 邮箱池管理的 CF 临时邮箱不允许手动编辑
+    """更新当前产品范围内的账号。"""
     db = get_db()
-    cf_row = db.execute("SELECT provider FROM accounts WHERE id = ?", (account_id,)).fetchone()
-    if cf_row and (cf_row["provider"] or "").lower() == "cloudflare_temp_mail":
+    compatibility_row = db.execute("SELECT provider FROM accounts WHERE id = ?", (account_id,)).fetchone()
+    if compatibility_row and _is_historical_compatibility_account(compatibility_row["provider"]):
         return build_error_response(
-            "POOL_ACCOUNT_UPDATE_DENIED",
-            "邮箱池管理的 CF 临时邮箱不允许手动编辑",
-            message_en="CF temp mail accounts managed by pool cannot be edited manually.",
+            "HISTORICAL_ACCOUNT_UPDATE_DENIED",
+            "历史兼容账号不属于当前产品范围，不能手动编辑",
+            message_en="Historical compatibility accounts cannot be edited.",
             status=403,
         )
 
@@ -1688,19 +774,19 @@ def api_batch_notification_toggle() -> Any:
 
 @login_required
 def api_delete_account(account_id: int) -> Any:
-    """删除账号（邮箱池管理的 CF 临时邮箱不允许手动删除）"""
+    """删除当前产品范围内的账号。"""
     email_addr = ""
     try:
         db = get_db()
         row = db.execute("SELECT email, provider FROM accounts WHERE id = ?", (account_id,)).fetchone()
         if row:
             email_addr = row["email"]
-            # 邮箱池管理的 CF 临时邮箱不允许手动删除
-            if (row["provider"] or "").lower() == "cloudflare_temp_mail":
+            # 旧版本写入的兼容账号只保留读取能力，避免当前产品误改历史数据。
+            if _is_historical_compatibility_account(row["provider"]):
                 return build_error_response(
-                    "POOL_ACCOUNT_DELETE_DENIED",
-                    "邮箱池管理的 CF 临时邮箱不允许手动删除，请通过邮箱池接口释放",
-                    message_en="CF temp mail accounts managed by pool cannot be deleted manually. Use pool release API instead.",
+                    "HISTORICAL_ACCOUNT_DELETE_DENIED",
+                    "历史兼容账号不属于当前产品范围，不能手动删除",
+                    message_en="Historical compatibility accounts cannot be deleted.",
                     status=403,
                 )
     except Exception:
@@ -1723,14 +809,14 @@ def api_delete_account(account_id: int) -> Any:
 
 @login_required
 def api_delete_account_by_email(email_addr: str) -> Any:
-    """根据邮箱地址删除账号（邮箱池管理的 CF 临时邮箱不允许手动删除）"""
+    """根据邮箱地址删除当前产品范围内的账号。"""
     db = get_db()
     row = db.execute("SELECT provider FROM accounts WHERE email = ?", (email_addr,)).fetchone()
-    if row and (row["provider"] or "").lower() == "cloudflare_temp_mail":
+    if row and _is_historical_compatibility_account(row["provider"]):
         return build_error_response(
-            "POOL_ACCOUNT_DELETE_DENIED",
-            "邮箱池管理的 CF 临时邮箱不允许手动删除，请通过邮箱池接口释放",
-            message_en="CF temp mail accounts managed by pool cannot be deleted manually. Use pool release API instead.",
+            "HISTORICAL_ACCOUNT_DELETE_DENIED",
+            "历史兼容账号不属于当前产品范围，不能手动删除",
+            message_en="Historical compatibility accounts cannot be deleted.",
             status=403,
         )
     if accounts_repo.delete_account_by_email(email_addr):
@@ -1769,13 +855,12 @@ def api_batch_delete_accounts() -> Any:
 
     for account_id in account_ids:
         try:
-            # 获取邮箱地址和 provider 用于审计日志和保护判断
+            # 获取邮箱地址和 provider，用于审计日志和历史兼容保护。
             db = get_db()
             row = db.execute("SELECT email, provider FROM accounts WHERE id = ?", (account_id,)).fetchone()
             email_addr = row["email"] if row else ""
 
-            # 邮箱池管理的 CF 临时邮箱不允许手动删除，跳过
-            if row and (row["provider"] or "").lower() == "cloudflare_temp_mail":
+            if row and _is_historical_compatibility_account(row["provider"]):
                 failed_count += 1
                 continue
 
@@ -2041,23 +1126,21 @@ def api_search_accounts() -> Any:
 # ==================== 导出功能 API ====================
 
 
-def _build_export_text(accounts: List[Dict[str, Any]], temp_emails: Optional[List[Dict]] = None) -> str:
-    """构建导出文本 v2：头部元信息 + 分段 + 临时邮箱分段。"""
+def _build_export_text(accounts: List[Dict[str, Any]]) -> str:
+    """构建 MailDeck 账号导出文本。"""
     import io
 
     from outlook_web.services.providers import MAIL_PROVIDERS, get_provider_list
 
     outlook_lines: List[str] = []
     imap_groups: Dict[str, List[str]] = {}
-    temp_mail_lines: List[str] = []
 
     for acc in accounts or []:
         atype = (acc.get("account_type") or "outlook").strip().lower()
         prov = (acc.get("provider") or "").strip().lower()
 
-        # 兼容历史 provider，统一按临时邮箱导出
-        if prov in {"gptmail", "temp_mail"}:
-            temp_mail_lines.append(acc.get("email", ""))
+        # 历史临时邮箱记录不属于 MailDeck 产品面。
+        if _is_historical_compatibility_account(prov):
             continue
 
         if atype == "outlook":
@@ -2074,19 +1157,13 @@ def _build_export_text(accounts: List[Dict[str, Any]], temp_emails: Optional[Lis
 
         imap_groups.setdefault(provider, []).append(line)
 
-    # 追加 temp_emails 中的临时邮箱
-    for te in temp_emails or []:
-        email = te.get("email", "")
-        if email and email not in temp_mail_lines:
-            temp_mail_lines.append(email)
-
     # 统计
-    total = len(outlook_lines) + sum(len(v) for v in imap_groups.values()) + len(temp_mail_lines)
+    total = len(outlook_lines) + sum(len(v) for v in imap_groups.values())
     buf = io.StringIO()
 
     # 头部元信息
     buf.write("# ============================================\n")
-    buf.write("# Outlook Email Plus — 账号导出\n")
+    buf.write("# MailDeck — 账号导出\n")
     buf.write(f"# 导出时间：{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n")
     buf.write(f"# 账号总数：{total}\n")
     if outlook_lines:
@@ -2094,8 +1171,6 @@ def _build_export_text(accounts: List[Dict[str, Any]], temp_emails: Optional[Lis
     for prov_key, lines in imap_groups.items():
         label = (MAIL_PROVIDERS.get(prov_key, {}) or {}).get("label", prov_key)
         buf.write(f"#   {label}：{len(lines)}\n")
-    if temp_mail_lines:
-        buf.write(f"#   临时邮箱：{len(temp_mail_lines)}\n")
     buf.write("# 格式版本：v2\n")
     buf.write("# ============================================\n")
 
@@ -2127,12 +1202,6 @@ def _build_export_text(accounts: List[Dict[str, Any]], temp_emails: Optional[Lis
         for line in lines:
             buf.write(line + "\n")
 
-    # 临时邮箱分段
-    if temp_mail_lines:
-        buf.write("\n# === 临时邮箱（自建）===\n")
-        for line in temp_mail_lines:
-            buf.write(line + "\n")
-
     return buf.getvalue()
 
 
@@ -2157,12 +1226,9 @@ def api_export_all_accounts() -> Any:
     # 使用 load_accounts 获取所有账号（自动解密）
     accounts = accounts_repo.load_accounts()
 
-    # 加载临时邮箱
-    from outlook_web.repositories import temp_emails as temp_emails_repo
+    accounts = [account for account in accounts if not _is_historical_compatibility_account(account.get("provider"))]
 
-    temp_emails = temp_emails_repo.load_temp_emails()
-
-    if not accounts and not temp_emails:
+    if not accounts:
         return build_error_response(
             "ACCOUNT_EXPORT_EMPTY",
             "没有邮箱账号",
@@ -2175,10 +1241,10 @@ def api_export_all_accounts() -> Any:
         "export",
         "all_accounts",
         None,
-        f"导出所有账号，共 {len(accounts)} 个账号 + {len(temp_emails)} 个临时邮箱",
+        f"导出所有账号，共 {len(accounts)} 个账号",
     )
 
-    content = _build_export_text(accounts, temp_emails)
+    content = _build_export_text(accounts)
 
     # 生成文件名（使用 URL 编码处理中文）
     filename = f"accounts_export_{datetime.now().strftime('%Y%m%d_%H%M%S')}.txt"
@@ -2224,15 +1290,9 @@ def api_export_selected_accounts() -> Any:
         accounts = accounts_repo.load_accounts(group_id)
         all_accounts.extend(accounts)
 
-    # 仅当选中了"临时邮箱"系统分组时才附加临时邮箱
-    from outlook_web.repositories import temp_emails as temp_emails_repo
+    all_accounts = [account for account in all_accounts if not _is_historical_compatibility_account(account.get("provider"))]
 
-    temp_emails: List[Dict] = []
-    temp_group = groups_repo.get_group_by_name("临时邮箱")
-    if temp_group and temp_group["id"] in group_ids:
-        temp_emails = temp_emails_repo.load_temp_emails()
-
-    if not all_accounts and not temp_emails:
+    if not all_accounts:
         return build_error_response(
             "ACCOUNT_EXPORT_EMPTY",
             "选中的分组下没有邮箱账号",
@@ -2245,10 +1305,10 @@ def api_export_selected_accounts() -> Any:
         "export",
         "selected_groups",
         ",".join(map(str, group_ids)),
-        f"导出选中分组的 {len(all_accounts)} 个账号 + {len(temp_emails)} 个临时邮箱",
+        f"导出选中分组的 {len(all_accounts)} 个账号",
     )
 
-    content = _build_export_text(all_accounts, temp_emails)
+    content = _build_export_text(all_accounts)
 
     # 生成文件名
     filename = f"accounts_export_selected_{datetime.now().strftime('%Y%m%d_%H%M%S')}.txt"
@@ -2303,7 +1363,7 @@ def api_refresh_account(account_id: int) -> Any:
     """刷新单个账号的 token"""
     db = get_db()
     cursor = db.execute(
-        "SELECT id, email, client_id, refresh_token, group_id, account_type FROM accounts WHERE id = ?",
+        "SELECT id, email, client_id, refresh_token, group_id, account_type, provider FROM accounts WHERE id = ?",
         (account_id,),
     )
     account = cursor.fetchone()
@@ -2323,7 +1383,7 @@ def api_refresh_account(account_id: int) -> Any:
     client_id = account["client_id"]
     encrypted_refresh_token = account["refresh_token"]
 
-    if not refresh_service.is_refreshable_outlook_account(account["account_type"]):
+    if not refresh_service.is_refreshable_outlook_account(account["account_type"], provider=account["provider"]):
         return build_error_response(
             "ACCOUNT_REFRESH_UNSUPPORTED",
             "IMAP 账号不支持 Token 刷新",

@@ -3,7 +3,6 @@ from __future__ import annotations
 from flask import Blueprint
 
 from outlook_web.controllers import system as system_controller
-from outlook_web.security.auth import login_required
 
 
 def create_blueprint() -> Blueprint:
@@ -47,32 +46,5 @@ def create_blueprint() -> Blueprint:
         view_func=system_controller.api_external_account_status,
         methods=["GET"],
     )
-
-    # FD: 版本更新检测与一键更新
-    bp.add_url_rule(
-        "/api/system/version-check",
-        view_func=system_controller.api_version_check,
-        methods=["GET"],
-    )
-    bp.add_url_rule(
-        "/api/system/trigger-update",
-        view_func=system_controller.api_trigger_update,
-        methods=["POST"],
-    )
-    bp.add_url_rule(
-        "/api/system/deployment-info",
-        view_func=system_controller.api_deployment_info,
-        methods=["GET"],
-    )
-    bp.add_url_rule(
-        "/api/system/test-watchtower",
-        view_func=system_controller.api_test_watchtower,
-        methods=["POST"],
-    )
-
-    @bp.post("/api/system/reload-plugins")
-    @login_required
-    def api_reload_plugins():
-        return system_controller.api_reload_plugins()
 
     return bp

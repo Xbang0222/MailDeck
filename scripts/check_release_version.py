@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Release alignment checks for CI tag builds.
 
-When GITHUB_REF is refs/tags/vX.Y.Z, verifies:
+When GITHUB_REF is a tag ref, first requires the strict ``vX.Y.Z`` form, then
+verifies:
   - outlook_web.__version__ matches the tag (without ``v`` prefix)
   - CHANGELOG.md contains ``## [vX.Y.Z] - ...``
 
@@ -19,7 +20,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-_SEMVER_TAG_RE = re.compile(r"^v(\d+\.\d+\.\d+)(?:[._-].*)?$")
+_SEMVER_TAG_RE = re.compile(r"^v(\d+\.\d+\.\d+)$")
 
 
 def _expected_version_from_ref(ref: str) -> str | None:
@@ -53,9 +54,13 @@ def check_changelog(tag: str) -> list[str]:
 
 def run_checks(ref: str | None = None) -> list[str]:
     ref = ref if ref is not None else os.environ.get("GITHUB_REF", "")
+    if not ref.startswith("refs/tags/"):
+        return []
+
     expected = _expected_version_from_ref(ref)
     if expected is None:
-        return []
+        tag = ref.removeprefix("refs/tags/")
+        return [f"release tag {tag!r} must use the strict vX.Y.Z format"]
 
     tag = ref.removeprefix("refs/tags/")
     errors: list[str] = []
@@ -66,11 +71,11 @@ def run_checks(ref: str | None = None) -> list[str]:
 
 def main() -> int:
     ref = os.environ.get("GITHUB_REF", "")
-    expected = _expected_version_from_ref(ref)
-    if expected is None:
+    if not ref.startswith("refs/tags/"):
         print(f"skip: no release tag checks for ref={ref!r}")
         return 0
 
+    expected = _expected_version_from_ref(ref)
     tag = ref.removeprefix("refs/tags/")
     errors = run_checks(ref)
     if errors:

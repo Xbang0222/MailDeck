@@ -65,7 +65,7 @@ const Footer: React.FC = () => {
 
   return (
     <div className={styles.footer}>
-      <div className={styles.copyright}>Outlook 邮件管理 &copy; {year}</div>
+      <div className={styles.copyright}>MailDeck &copy; {year}</div>
       <div className={styles.meta}>
         <span className={styles.group}>
           <span className={styles.label}>app</span>

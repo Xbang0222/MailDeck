@@ -64,7 +64,7 @@ class OverviewSummaryRepositoryTests(OverviewRepositoryBaseTests):
 
             self.assertIsInstance(result, dict)
             # 顶层键必须存在
-            for key in ("account_status", "pool_snapshot", "refresh_health", "kpi"):
+            for key in ("account_status", "refresh_health", "kpi"):
                 self.assertIn(key, result, f"缺少顶层键: {key}")
 
     def test_get_overview_summary_account_status_counts(self):
@@ -92,16 +92,6 @@ class OverviewSummaryRepositoryTests(OverviewRepositoryBaseTests):
             # 清理
             db.execute("DELETE FROM accounts WHERE email LIKE '%@summary.test'")
             db.commit()
-
-    def test_get_overview_summary_pool_snapshot_keys_exist(self):
-        """R-01: pool_snapshot 包含 in_use/available/cooldown/total 键"""
-        with self.app.app_context():
-            from outlook_web.repositories.overview import get_overview_summary
-
-            result = get_overview_summary()
-            pool = result.get("pool_snapshot", {})
-            for key in ("available", "in_use", "cooldown", "total"):
-                self.assertIn(key, pool, f"pool_snapshot 缺少键: {key}")
 
 
 class OverviewVerificationStatsRepositoryTests(OverviewRepositoryBaseTests):
@@ -207,36 +197,6 @@ class OverviewExternalApiStatsRepositoryTests(OverviewRepositoryBaseTests):
 
             db.execute("DELETE FROM external_api_consumer_usage_daily WHERE consumer_key='key1' AND caller_id='bot1'")
             db.commit()
-
-
-class OverviewPoolStatsRepositoryTests(OverviewRepositoryBaseTests):
-    """R-04: get_pool_stats() 测试"""
-
-    def test_get_pool_stats_empty_returns_valid_schema(self):
-        """R-04 空数据: 返回合法结构，计数为 0，列表为空"""
-        with self.app.app_context():
-            from outlook_web.repositories.overview import get_pool_stats
-
-            result = get_pool_stats()
-
-            self.assertIsInstance(result, dict)
-            kpi = result.get("kpi", {})
-            self.assertIn("available", kpi)
-            self.assertIn("in_use", kpi)
-            self.assertIsInstance(result.get("recent_operations", []), list)
-            self.assertIsInstance(result.get("project_top5", []), list)
-
-    def test_get_pool_stats_operation_distribution_has_expected_keys(self):
-        """R-04: operation_distribution 包含 claim/complete/release/expire 分布"""
-        with self.app.app_context():
-            from outlook_web.repositories.overview import get_pool_stats
-
-            result = get_pool_stats()
-            dist = result.get("operation_distribution", {})
-            self.assertIsInstance(dist, dict)
-            # 至少有这些键（可以为 0）
-            for op in ("claim", "complete", "release", "expire"):
-                self.assertIn(op, dist, f"operation_distribution 缺少键: {op}")
 
 
 class OverviewActivityStatsRepositoryTests(OverviewRepositoryBaseTests):

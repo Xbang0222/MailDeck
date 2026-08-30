@@ -187,6 +187,17 @@ class RefreshOutlookOnlyTests(unittest.TestCase):
         self.assertIsNone(row["last_refresh_at"])
         self.assertEqual(len(self._get_refresh_logs(account_id=account_id, refresh_type="manual")), 0)
 
+    def test_refresh_boundary_rejects_all_historical_compatibility_providers(self):
+        from outlook_web.services import refresh as refresh_service
+
+        for provider in ("gptmail", "temp_mail", "cloudflare_temp_mail"):
+            with self.subTest(provider=provider):
+                self.assertFalse(refresh_service.is_refreshable_outlook_account("outlook", provider=provider))
+
+        where_clause = refresh_service.build_refreshable_outlook_account_where()
+        for provider in ("gptmail", "temp_mail", "cloudflare_temp_mail"):
+            self.assertIn(f"'{provider}'", where_clause)
+
     def test_manual_single_refresh_allows_outlook_and_rotates_refresh_token(self):
         client = self.app.test_client()
         self._login(client)

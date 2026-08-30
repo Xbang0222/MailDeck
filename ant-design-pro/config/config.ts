@@ -114,7 +114,34 @@ export default defineConfig({
    * @name layout 插件
    * @doc https://umijs.org/docs/max/layout-menu
    */
-  title: 'Outlook 邮件管理',
+  title: 'MailDeck',
+  favicons: ['/favicon.ico'],
+  links: [
+    { rel: 'icon', type: 'image/svg+xml', href: '/logo-light.svg' },
+    {
+      rel: 'manifest',
+      href: '/manifest.json',
+      media: '(prefers-color-scheme: light)',
+    },
+    {
+      rel: 'manifest',
+      href: '/manifest-dark.json',
+      media: '(prefers-color-scheme: dark)',
+    },
+    {
+      rel: 'apple-touch-icon',
+      sizes: '192x192',
+      href: '/icons/icon-192x192.png',
+    },
+  ],
+  metas: [
+    {
+      name: 'description',
+      content: '微软邮箱导入、搜索与收件管理器',
+    },
+    { name: 'theme-color', content: '#F8FAFC' },
+    { name: 'color-scheme', content: 'light dark' },
+  ],
   layout: {
     locale: true,
     ...defaultSettings,
@@ -138,6 +165,8 @@ export default defineConfig({
     antd: true,
     // 不跟随浏览器语言，避免英文 Query/Reset 等脚手架文案
     baseNavigator: false,
+    // 语言切换已关闭，不读取旧版界面可能遗留的语言偏好。
+    useLocalStorage: false,
   },
   /**
    * @name antd 插件
@@ -152,7 +181,7 @@ export default defineConfig({
           // 与 global.less body 字体栈保持一致，避免个别组件回退到不同的
           // sans-serif 默认字体造成同页字体不一致（如账号管理删除项）
           fontFamily:
-            "AlibabaSans, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol', 'Noto Color Emoji'",
+            "-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol', 'Noto Color Emoji'",
         },
       },
     },
@@ -199,9 +228,6 @@ export default defineConfig({
     { src: join(PUBLIC_PATH, 'scripts/loading.js'), async: true },
   ],
 
-  //================ pro 插件配置 =================
-  plugins: ['@umijs/request-record'],
-
   /**
    * @name openAPI 插件的配置
    * @description 基于 openapi 的规范生成serve 和mock，能减少很多样板代码
@@ -211,10 +237,6 @@ export default defineConfig({
 
   tailwindcss: {},
 
-  mock: {
-    include: ['src/pages/**/_mock.ts'],
-    exclude: ['mock/requestRecord.mock.js'],
-  },
   utoopack: {
     module: {
       rules: {
@@ -225,7 +247,6 @@ export default defineConfig({
       },
     },
   },
-  requestRecord: {},
   exportStatic: {},
   define: {
     'process.env.CI': process.env.CI,

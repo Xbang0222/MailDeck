@@ -53,7 +53,7 @@ export function channelLabel(channel?: string, label?: string): string {
     graph_junk: 'Graph Junk',
     imap_new: 'IMAP New',
     imap_old: 'IMAP Old',
-    temp_mail: 'Temp Mail',
+    temp_mail: '历史记录',
     ai_fallback: 'AI Fallback',
     graph_delta: 'Graph',
     imap_ssl: 'IMAP',

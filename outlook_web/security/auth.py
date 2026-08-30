@@ -213,7 +213,6 @@ def api_key_required(f):
                 "name": "legacy-external-api-key",
                 "source": "settings.external_api_key",
                 "allowed_emails": [],
-                "pool_access": True,
                 "enabled": True,
                 "is_legacy": True,
             }
@@ -241,7 +240,6 @@ def api_key_required(f):
                 "name": matched_consumer.get("name") or f"key-{matched_consumer['id']}",
                 "source": "external_api_keys",
                 "allowed_emails": matched_consumer.get("allowed_emails") or [],
-                "pool_access": bool(matched_consumer.get("pool_access", False)),
                 "enabled": bool(matched_consumer.get("enabled", True)),
                 "expires_at": matched_consumer.get("expires_at") or "",
                 "is_legacy": False,

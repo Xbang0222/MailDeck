@@ -37,18 +37,13 @@ def create_app(*, autostart_scheduler: Optional[bool] = None):
             accounts,
             audit,
             emails,
-            external_pool,
-            external_temp_emails,
             groups,
             overview,
             pages,
-            plugins,
-            pool_admin,
             scheduler,
             settings,
             system,
             tags,
-            temp_emails,
         )
         from outlook_web.security.csrf import init_csrf
 
@@ -73,13 +68,6 @@ def create_app(*, autostart_scheduler: Optional[bool] = None):
 
         # 初始化数据库
         init_db()
-
-        # 插件目录与第三方 provider 加载（不影响内置 provider）
-        plugins_dir = Path(config.get_database_path()).resolve().parent / "plugins" / "temp_mail_providers"
-        plugins_dir.mkdir(parents=True, exist_ok=True)
-        from outlook_web.services.temp_mail_provider_factory import load_plugins
-
-        load_plugins()
 
         app = Flask(
             __name__,
@@ -180,20 +168,25 @@ def create_app(*, autostart_scheduler: Optional[bool] = None):
         app.register_blueprint(tags.create_blueprint())
         app.register_blueprint(accounts.create_blueprint())
         app.register_blueprint(emails.create_blueprint())
-        app.register_blueprint(temp_emails.create_blueprint(csrf_exempt=csrf_exempt))
         app.register_blueprint(settings.create_blueprint())
-        app.register_blueprint(plugins.create_blueprint(csrf_exempt=csrf_exempt))
         app.register_blueprint(scheduler.create_blueprint())
         app.register_blueprint(system.create_blueprint())
         app.register_blueprint(audit.create_blueprint())
         app.register_blueprint(overview.create_blueprint())
-        app.register_blueprint(pool_admin.create_blueprint())
-        app.register_blueprint(external_pool.create_blueprint(csrf_exempt=csrf_exempt))
-        app.register_blueprint(external_temp_emails.create_blueprint(csrf_exempt=csrf_exempt))
         if app_config.get_oauth_tool_enabled():
             from outlook_web.routes import token_tool
 
             app.register_blueprint(token_tool.create_blueprint())
+
+        @app.route(
+            "/api/<path:api_path>",
+            methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        )
+        def api_not_found(api_path: str):
+            """未注册的 API 始终返回结构化 404，不落入 SPA 路由。"""
+            from flask import abort
+
+            abort(404)
 
         from outlook_web import spa as spa_support
 
@@ -201,31 +194,17 @@ def create_app(*, autostart_scheduler: Optional[bool] = None):
 
             @app.route("/<path:spa_path>", methods=["GET"])
             def spa_catchall(spa_path: str):
+                # API miss 必须保持结构化 404，不能误返回 SPA index.html。
+                if spa_path == "api" or spa_path.startswith("api/"):
+                    from flask import abort
+
+                    abort(404)
                 return spa_support.send_spa_asset(spa_path)
-
-        # 浏览器扩展 CORS 支持（仅对 /api/external/* 路径）
-        # chrome-extension:// 前缀不可被普通网页伪造，允许此来源不扩大安全边界
-        import re as _re
-
-        from flask_cors import CORS as _CORS
-
-        _CORS(
-            app,
-            resources={
-                r"/api/external/*": {
-                    "origins": [_re.compile(r"^chrome-extension://.*$")],
-                    "methods": ["GET", "POST", "OPTIONS"],
-                    "allow_headers": ["Content-Type", "X-API-Key"],
-                    "supports_credentials": False,
-                }
-            },
-        )
 
         # 打印初始化信息
         print("=" * 60)
-        print("Outlook 邮件 Web 应用已初始化")
+        print("MailDeck 已初始化")
         print(f"数据库文件: {config.get_database_path()}")
-        print(f"Temp Mail API: {config.get_temp_mail_base_url()}")
         print("=" * 60)
 
         _APP_INSTANCE = app

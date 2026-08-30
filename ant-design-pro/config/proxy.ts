@@ -46,20 +46,4 @@ const flaskProxy = {
 
 export default {
   dev: flaskProxy,
-  /**
-   * @name 详细的代理配置
-   * @doc https://github.com/chimurai/http-proxy-middleware
-   */
-  test: {
-    '/api/': {
-      target: 'https://pro-api.ant-design-demo.workers.dev',
-      changeOrigin: true,
-    },
-  },
-  pre: {
-    '/api/': {
-      target: 'your pre url',
-      changeOrigin: true,
-    },
-  },
 };

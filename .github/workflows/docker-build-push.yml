@@ -6,26 +6,23 @@ on:
       - 'v*.*.*'
     branches:
       - main
-      - master
-      - dev          # dev 分支自动构建 :dev 标签
-      - feat/ant-design-pro-frontend-migration
-      - cursor/zer-381-frontend-polish-b985
-      - cursor/railway-spa-deploy-e902
+      - dev
     paths:
       - '**.py'
       - 'pyproject.toml'
       - 'requirements.txt'
       - 'Dockerfile'
-      - 'Dockerfile.legacy'
+      - '.dockerignore'
+      - '.env.example'
+      - 'docker-compose.yml'
+      - 'scripts/check_release_version.py'
+      - 'scripts/start-gunicorn.sh'
+      - 'CHANGELOG.md'
       - 'templates/**'
       - 'static/**'
       - 'ant-design-pro/**'
       - '.github/workflows/docker-build-push.yml'
   workflow_dispatch:
-
-env:
-  # Docker Hub（可选）：需要配置仓库 Secrets：DOCKERHUB_USERNAME / DOCKERHUB_TOKEN
-  DOCKERHUB_IMAGE: guangshanshui/outlook-email-plus
 
 jobs:
   quality-gate:
@@ -39,6 +36,37 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: ant-design-pro/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: ant-design-pro
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Generate frontend runtime types
+        working-directory: ant-design-pro
+        run: npx max setup
+
+      - name: Run frontend lint checks
+        working-directory: ant-design-pro
+        run: npm run biome:lint
+
+      - name: Run frontend unit tests
+        working-directory: ant-design-pro
+        run: npm test
+
+      - name: Run frontend TypeScript checks
+        working-directory: ant-design-pro
+        run: npm run tsc
+
+      - name: Build frontend production bundle
+        working-directory: ant-design-pro
+        run: npm run build
 
       - name: Verify release version alignment (tag builds only)
         env:
@@ -86,16 +114,8 @@ jobs:
         id: names
         shell: bash
         run: |
-          # GHCR 要求小写
-          echo "ghcr_image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/outlook-email-plus" >> "$GITHUB_OUTPUT"
-
-          if [ -n "${{ secrets.DOCKERHUB_USERNAME }}" ] && [ -n "${{ secrets.DOCKERHUB_TOKEN }}" ]; then
-            echo "dockerhub_enabled=true" >> "$GITHUB_OUTPUT"
-            echo "images=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/outlook-email-plus,${{ env.DOCKERHUB_IMAGE }}" >> "$GITHUB_OUTPUT"
-          else
-            echo "dockerhub_enabled=false" >> "$GITHUB_OUTPUT"
-            echo "images=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/outlook-email-plus" >> "$GITHUB_OUTPUT"
-          fi
+          # GHCR 要求小写；镜像名与仓库产品名保持一致。
+          echo "images=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/maildeck" >> "$GITHUB_OUTPUT"
 
       - name: Log in to GHCR
         uses: docker/login-action@v3
@@ -103,13 +123,6 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Log in to Docker Hub (optional)
-        if: steps.names.outputs.dockerhub_enabled == 'true'
-        uses: docker/login-action@v3
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Extract metadata
         id: meta
@@ -121,7 +134,12 @@ jobs:
             type=ref,event=tag
             type=sha,prefix={{branch}}-,enable=${{ startsWith(github.ref, 'refs/heads/') }}
             type=sha,prefix={{tag}}-,enable=${{ startsWith(github.ref, 'refs/tags/') }}
-            type=raw,value=latest,enable=${{ github.ref_name == 'main' || github.ref_name == 'master' }}
+            type=raw,value=latest,enable=${{ github.ref_name == 'main' }}
+
+      - name: Compute build time
+        id: build-time
+        shell: bash
+        run: echo "value=$(date -u +'%Y-%m-%dT%H:%M:%SZ')" >> "$GITHUB_OUTPUT"
 
       - name: Build and push Docker image
         id: build
@@ -131,6 +149,10 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            BUILD_SHA=${{ github.sha }}
+            BUILD_BRANCH=${{ github.ref_name }}
+            BUILD_TIME=${{ steps.build-time.outputs.value }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
           platforms: linux/amd64,linux/arm64
@@ -138,74 +160,54 @@ jobs:
       - name: Image digest
         run: echo ${{ steps.build.outputs.digest }}
 
-  # 旧前端（Legacy）镜像：Dockerfile.legacy 构建，tag 统一带 -legacy 后缀
-  build-and-push-legacy:
-    needs: quality-gate
+  create-release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build-and-push
     runs-on: ubuntu-latest
     permissions:
-      contents: read
-      packages: write
+      contents: write
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+      - name: Verify release version alignment
+        env:
+          GITHUB_REF: ${{ github.ref }}
+        run: python scripts/check_release_version.py
 
-      - name: Compute image names
-        id: names
+      - name: Extract release notes from CHANGELOG.md
         shell: bash
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          # GHCR 要求小写
-          echo "ghcr_image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/outlook-email-plus-legacy" >> "$GITHUB_OUTPUT"
+          python - <<'PY'
+          import os
+          import re
+          import sys
+          from pathlib import Path
 
-          if [ -n "${{ secrets.DOCKERHUB_USERNAME }}" ] && [ -n "${{ secrets.DOCKERHUB_TOKEN }}" ]; then
-            echo "dockerhub_enabled=true" >> "$GITHUB_OUTPUT"
-            echo "images=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/outlook-email-plus-legacy,${{ env.DOCKERHUB_IMAGE }}-legacy" >> "$GITHUB_OUTPUT"
-          else
-            echo "dockerhub_enabled=false" >> "$GITHUB_OUTPUT"
-            echo "images=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/outlook-email-plus-legacy" >> "$GITHUB_OUTPUT"
-          fi
+          tag = os.environ["RELEASE_TAG"]
+          text = Path("CHANGELOG.md").read_text(encoding="utf-8")
+          header = re.compile(rf"^##\s+\[{re.escape(tag)}\]\s+-\s+.*$", re.M)
+          match = header.search(text)
+          if not match:
+              print(f"Release section for {tag} not found", file=sys.stderr)
+              raise SystemExit(1)
+          next_header = re.search(r"^##\s+\[", text[match.end():], re.M)
+          end = match.end() + next_header.start() if next_header else len(text)
+          body = text[match.end():end].strip()
+          if not body:
+              print(f"Release body for {tag} is empty", file=sys.stderr)
+              raise SystemExit(1)
+          Path("release_body.md").write_text(body + "\n", encoding="utf-8")
+          PY
 
-      - name: Log in to GHCR
-        uses: docker/login-action@v3
+      - name: Create GitHub Release after image publication
+        uses: softprops/action-gh-release@v2
         with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Log in to Docker Hub (optional)
-        if: steps.names.outputs.dockerhub_enabled == 'true'
-        uses: docker/login-action@v3
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-
-      - name: Extract metadata
-        id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: ${{ steps.names.outputs.images }}
-          tags: |
-            type=ref,event=branch,suffix=-legacy
-            type=ref,event=tag,suffix=-legacy
-            type=sha,prefix={{branch}}-,suffix=-legacy,enable=${{ startsWith(github.ref, 'refs/heads/') }}
-            type=sha,prefix={{tag}}-,suffix=-legacy,enable=${{ startsWith(github.ref, 'refs/tags/') }}
-            type=raw,value=latest-legacy,enable=${{ github.ref_name == 'main' || github.ref_name == 'master' }}
-
-      - name: Build and push legacy Docker image
-        id: build
-        uses: docker/build-push-action@v5
-        with:
-          context: .
-          file: Dockerfile.legacy
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-          platforms: linux/amd64,linux/arm64
-
-      - name: Image digest
-        run: echo ${{ steps.build.outputs.digest }}
+          tag_name: ${{ github.ref_name }}
+          name: ${{ github.ref_name }}
+          body_path: release_body.md
+          draft: false
+          prerelease: false

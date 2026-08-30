@@ -11,15 +11,6 @@ export type OverviewSummary = {
     pending_refresh?: number;
     error?: number;
   };
-  pool_snapshot?: {
-    available?: number;
-    in_use?: number;
-    cooldown?: number;
-    used?: number;
-    disabled?: number;
-    total?: number;
-    usage_rate?: number;
-  };
   refresh_health?: {
     last_run_at?: string | null;
     last_success_count?: number;
@@ -30,7 +21,6 @@ export type OverviewSummary = {
   kpi?: {
     emails_received?: number;
     verification_extracted?: number;
-    temp_emails_active?: number;
   };
 };
 
@@ -87,26 +77,6 @@ export type OverviewExternalApi = {
     endpoint?: string;
     count?: number;
     rate?: number;
-  }>;
-};
-
-export type OverviewPool = {
-  kpi?: {
-    available?: number;
-    in_use?: number;
-    cooldown?: number;
-    used?: number;
-    claim_count_7d?: number;
-    complete_success_rate?: number;
-    max_claimed_duration_s?: number;
-  };
-  operation_distribution?: Record<string, number>;
-  recent_operations?: Array<Record<string, any>>;
-  project_top5?: Array<{
-    project_key?: string;
-    account_count?: number;
-    success_count?: number;
-    reuse_rate?: number;
   }>;
 };
 
@@ -199,12 +169,6 @@ export async function fetchOverviewVerification() {
 
 export async function fetchOverviewExternalApi() {
   return outlookRequest<OverviewExternalApi>('/api/overview/external-api', {
-    method: 'GET',
-  });
-}
-
-export async function fetchOverviewPool() {
-  return outlookRequest<OverviewPool>('/api/overview/pool', {
     method: 'GET',
   });
 }

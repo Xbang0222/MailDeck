@@ -601,6 +601,7 @@ class VerificationChannelMemoryV1Tests(unittest.TestCase):
         mock_graph_list.assert_not_called()
         self.assertEqual([call.kwargs.get("folder") for call in mock_imap_fetch.call_args_list], ["inbox", "junkemail"])
 
+    @patch("outlook_web.services.graph.get_email_raw_graph", return_value="RAW")
     @patch("outlook_web.services.graph.get_email_detail_graph")
     @patch("outlook_web.services.graph.get_emails_graph")
     @patch("outlook_web.services.imap.get_emails_imap_with_server")
@@ -609,6 +610,7 @@ class VerificationChannelMemoryV1Tests(unittest.TestCase):
         mock_imap_list,
         mock_graph_list,
         mock_graph_detail,
+        _mock_graph_raw,
     ):
         email_addr = self._insert_outlook_account(preferred_channel="imap_new")
         self._set_external_api_key("abc123")
@@ -668,12 +670,12 @@ class VerificationChannelMemoryV1Tests(unittest.TestCase):
         self.assertEqual(self._get_preferred_channel(email_addr), "graph_inbox")
 
     @patch("outlook_web.services.graph.get_emails_graph")
-    @patch("outlook_web.services.imap.get_email_detail_imap_with_server")
-    @patch("outlook_web.services.imap.get_emails_imap_with_server")
+    @patch("outlook_web.services.external_api.get_email_detail_imap_generic_result")
+    @patch("outlook_web.services.external_api.get_emails_imap_generic")
     def test_imap_generic_account_not_using_channel_memory(
         self,
         mock_imap_list,
-        _mock_imap_detail,
+        mock_imap_detail,
         mock_graph_list,
     ):
         email_addr = self._insert_imap_account(preferred_channel="imap_old")
@@ -689,6 +691,19 @@ class VerificationChannelMemoryV1Tests(unittest.TestCase):
                     "body_preview": "noop",
                 }
             ],
+        }
+        mock_imap_detail.return_value = {
+            "success": True,
+            "email": {
+                "id": "imap-1",
+                "subject": "Generic IMAP",
+                "from": "imap@example.com",
+                "to": email_addr,
+                "date": self._utc_iso(),
+                "body_text": "ordinary message",
+                "body_html": "",
+                "raw_content": "",
+            },
         }
 
         client = self.app.test_client()

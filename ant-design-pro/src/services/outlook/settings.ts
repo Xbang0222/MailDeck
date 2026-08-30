@@ -81,52 +81,6 @@ export async function testWebhook(body: Record<string, any> = {}) {
   );
 }
 
-export type VerificationAiProbe = {
-  ok?: boolean;
-  error?: string;
-  message?: string;
-  endpoint?: string;
-  model?: string;
-  http_status?: number;
-  latency_ms?: number;
-};
-
-export type VerificationAiTestResponse = {
-  success: boolean;
-  ok?: boolean;
-  connectivity_ok?: boolean;
-  contract_ok?: boolean;
-  enabled?: boolean;
-  probe?: VerificationAiProbe;
-  error?: any;
-};
-
-export async function testVerificationAi(body: Record<string, any> = {}) {
-  return outlookRequest<VerificationAiTestResponse>(
-    '/api/settings/verification-ai-test',
-    { method: 'POST', data: body, skipErrorHandler: true },
-  );
-}
-
-export async function fetchVerificationAiModels(
-  body: Record<string, any> = {},
-) {
-  return outlookRequest<{
-    success: boolean;
-    ok?: boolean;
-    models?: string[];
-    message?: string;
-    error?: string;
-    endpoint?: string;
-    http_status?: number;
-    latency_ms?: number;
-  }>('/api/settings/verification-ai-models', {
-    method: 'POST',
-    data: body,
-    skipErrorHandler: true,
-  });
-}
-
 export async function validateCron(cron: string) {
   return outlookRequest<{ success: boolean; message?: string; error?: any }>(
     '/api/settings/validate-cron',
@@ -135,86 +89,6 @@ export async function validateCron(cron: string) {
       data: { cron_expression: cron },
       skipErrorHandler: true,
     },
-  );
-}
-
-export type ExternalApiKeyItem = {
-  id?: number;
-  name?: string;
-  api_key?: string;
-  api_key_masked?: string;
-  enabled?: boolean;
-  pool_access?: boolean;
-  allowed_emails?: string[] | string;
-  expires_at?: string;
-  expired?: boolean;
-  created_at?: string;
-  last_used_at?: string;
-  note?: string;
-  consumer_key?: string;
-  today_total_count?: number;
-  today_success_count?: number;
-  today_error_count?: number;
-  today_last_used_at?: string;
-  [key: string]: any;
-};
-
-export type CreateExternalApiKeyRequest = {
-  name: string;
-  expires_in_days?: number | null;
-  allowed_emails?: string[];
-  pool_access?: boolean;
-  enabled?: boolean;
-};
-
-export type CreateExternalApiKeyResponse = {
-  success: boolean;
-  message?: string;
-  api_key?: string;
-  item?: ExternalApiKeyItem;
-  error?: any;
-};
-
-export async function createExternalApiKey(data: CreateExternalApiKeyRequest) {
-  return outlookRequest<CreateExternalApiKeyResponse>(
-    '/api/settings/external-api-keys',
-    {
-      method: 'POST',
-      data,
-      skipErrorHandler: true,
-    },
-  );
-}
-
-export async function syncCfWorkerDomains() {
-  return outlookRequest<{
-    success: boolean;
-    message?: string;
-    data?: any;
-    error?: any;
-  }>('/api/settings/cf-worker-sync-domains', {
-    method: 'POST',
-    data: {},
-    skipErrorHandler: true,
-  });
-}
-
-export async function fetchDeploymentInfo() {
-  return outlookRequest<{
-    success: boolean;
-    deployment?: Record<string, any>;
-    error?: any;
-  }>('/api/system/deployment-info', {
-    method: 'GET',
-    skipErrorHandler: true,
-  });
-}
-
-export async function triggerSystemUpdate(method?: string) {
-  const qs = method ? `?method=${encodeURIComponent(method)}` : '';
-  return outlookRequest<{ success: boolean; message?: string; error?: any }>(
-    `/api/system/trigger-update${qs}`,
-    { method: 'POST', data: {}, skipErrorHandler: true },
   );
 }
 

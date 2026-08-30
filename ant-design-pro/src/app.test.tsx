@@ -28,7 +28,6 @@ vi.mock('@/components', () => ({
   AvatarDropdown: () => null,
   ErrorBoundary: ({ children }: any) => children,
   Footer: () => null,
-  LangDropdown: () => null,
   OfflineBanner: () => null,
 }));
 
@@ -51,6 +50,8 @@ vi.mock('../config/defaultSettings', () => ({
 describe('app getInitialState', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    window.localStorage.clear();
+    document.head.innerHTML = '';
     mockEnsureCsrfToken.mockResolvedValue(null);
     mockHistory.location = {
       pathname: '/accounts',
@@ -149,6 +150,32 @@ describe('app getInitialState', () => {
     const state = await getInitialState();
 
     expect(state.settings).toEqual({ navTheme: 'light' });
+  });
+
+  it('should sync persisted theme assets during initial state loading', async () => {
+    document.head.innerHTML = `
+      <meta name="theme-color" content="#F8FAFC" />
+      <link rel="icon" href="/logo-light.svg" />
+    `;
+    window.localStorage.setItem('maildeck.navTheme', 'realDark');
+    mockQueryCurrentUser.mockResolvedValue({
+      success: true,
+      data: { name: 'User' },
+    });
+
+    const { getInitialState } = await import('./app');
+    const state = await getInitialState();
+
+    expect(state.settings?.navTheme).toBe('realDark');
+    expect(
+      document
+        .querySelector('meta[name="theme-color"]')
+        ?.getAttribute('content'),
+    ).toBe('#020617');
+    expect(document.querySelector('link[rel="icon"]')).toHaveAttribute(
+      'href',
+      '/logo-dark.svg',
+    );
   });
 
   it('fetchUserInfo should return user data on success', async () => {

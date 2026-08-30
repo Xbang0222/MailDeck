@@ -3,18 +3,78 @@ import type { Settings as LayoutSettings } from '@ant-design/pro-components';
 import { Button, Tooltip } from 'antd';
 import React from 'react';
 
-export const THEME_STORAGE_KEY = 'outlook.navTheme';
+export const THEME_STORAGE_KEY = 'maildeck.navTheme';
+const LEGACY_THEME_STORAGE_KEYS = ['outlook.navTheme'] as const;
+
+const THEME_DOCUMENT_ASSETS = {
+  light: {
+    color: '#F8FAFC',
+    favicon: '/logo-light.svg',
+  },
+  realDark: {
+    color: '#020617',
+    favicon: '/logo-dark.svg',
+  },
+} as const;
 
 export type AppNavTheme = Exclude<LayoutSettings['navTheme'], undefined>;
 
 /**
+ * 同步浏览器外壳颜色和标签页图标；缺少对应 head 节点时会补齐。
+ */
+export function syncThemeDocumentAssets(theme: AppNavTheme) {
+  if (typeof document === 'undefined') {
+    return;
+  }
+
+  const normalizedTheme = theme === 'realDark' ? 'realDark' : 'light';
+  const assets = THEME_DOCUMENT_ASSETS[normalizedTheme];
+
+  let themeColor = document.querySelector<HTMLMetaElement>(
+    'meta[name="theme-color"]',
+  );
+  if (!themeColor) {
+    themeColor = document.createElement('meta');
+    themeColor.name = 'theme-color';
+    document.head.append(themeColor);
+  }
+  themeColor.content = assets.color;
+
+  const favicons = Array.from(
+    document.querySelectorAll<HTMLLinkElement>(
+      'link[rel="icon"], link[rel="shortcut icon"]',
+    ),
+  );
+  if (favicons.length === 0) {
+    const favicon = document.createElement('link');
+    favicon.rel = 'icon';
+    document.head.append(favicon);
+    favicons.push(favicon);
+  }
+  for (const favicon of favicons) {
+    favicon.type = 'image/svg+xml';
+    favicon.href = assets.favicon;
+  }
+}
+
+/**
  * 读取持久化的主题偏好；非法值回退到默认浅色。
  */
-export function loadPersistedNavTheme(fallback: AppNavTheme = 'light'): AppNavTheme {
+export function loadPersistedNavTheme(
+  fallback: AppNavTheme = 'light',
+): AppNavTheme {
   try {
     const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
     if (saved === 'light' || saved === 'realDark') {
       return saved;
+    }
+
+    for (const legacyKey of LEGACY_THEME_STORAGE_KEYS) {
+      const legacyValue = window.localStorage.getItem(legacyKey);
+      if (legacyValue === 'light' || legacyValue === 'realDark') {
+        window.localStorage.setItem(THEME_STORAGE_KEY, legacyValue);
+        return legacyValue;
+      }
     }
   } catch (_error) {
     // localStorage 不可用（隐私模式等）时静默回退

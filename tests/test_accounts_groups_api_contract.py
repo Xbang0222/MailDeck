@@ -96,6 +96,60 @@ class TestAccountsGroupsApiContract(unittest.TestCase):
         fdata = filtered.get_json()
         self.assertTrue(all(a.get("group_id") == gid for a in fdata.get("accounts") or []))
 
+    def test_search_without_group_is_global_and_includes_ungrouped_accounts(self):
+        with self.app.app_context():
+            from outlook_web.db import get_db
+
+            db = get_db()
+            marker = secrets.token_hex(6)
+            group_name = f"global_search_{marker}"
+            db.execute(
+                "INSERT INTO groups (name, color, is_system) VALUES (?, '#2563EB', 0)",
+                (group_name,),
+            )
+            group_id = int(
+                db.execute(
+                    "SELECT id FROM groups WHERE name = ?",
+                    (group_name,),
+                ).fetchone()["id"]
+            )
+            grouped_email = f"grouped_{marker}@example.com"
+            ungrouped_email = f"ungrouped_{marker}@example.com"
+            for email_addr, target_group_id in (
+                (grouped_email, group_id),
+                (ungrouped_email, None),
+            ):
+                db.execute(
+                    """
+                    INSERT INTO accounts
+                    (email, client_id, refresh_token, status, group_id, provider, account_type)
+                    VALUES (?, 'cid', 'rt', 'active', ?, 'outlook', 'outlook')
+                    """,
+                    (email_addr, target_group_id),
+                )
+            db.commit()
+
+        global_response = self.client.get(
+            "/api/accounts",
+            query_string={"search": marker, "page": 1, "page_size": 20},
+        )
+        self.assertEqual(global_response.status_code, 200)
+        global_emails = {item.get("email") for item in (global_response.get_json() or {}).get("accounts") or []}
+        self.assertEqual(global_emails, {grouped_email, ungrouped_email})
+
+        scoped_response = self.client.get(
+            "/api/accounts",
+            query_string={
+                "group_id": group_id,
+                "search": marker,
+                "page": 1,
+                "page_size": 20,
+            },
+        )
+        self.assertEqual(scoped_response.status_code, 200)
+        scoped_emails = {item.get("email") for item in (scoped_response.get_json() or {}).get("accounts") or []}
+        self.assertEqual(scoped_emails, {grouped_email})
+
     def test_delete_account(self):
         _gid, email = self._seed()
         listed = self.client.get("/api/accounts", query_string={"search": email})
