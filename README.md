@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./ant-design-pro/public/logo-dark.svg">
+    <img src="./ant-design-pro/public/logo-light.svg" width="88" height="88" alt="MailDeck">
+  </picture>
+</p>
+
 # MailDeck
 
 [English](./README.en.md)
