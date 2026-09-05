@@ -45,9 +45,10 @@ class TestAuthSpaAdapters(unittest.TestCase):
 
     def test_api_logout_json(self):
         self._login()
+        csrf_token = self.client.get("/api/csrf-token").get_json()["csrf_token"]
         resp = self.client.post(
             "/api/auth/logout",
-            headers={"Accept": "application/json"},
+            headers={"Accept": "application/json", "X-CSRFToken": csrf_token},
         )
         self.assertEqual(resp.status_code, 200)
         data = resp.get_json()
@@ -59,25 +60,52 @@ class TestAuthSpaAdapters(unittest.TestCase):
         data2 = resp2.get_json()
         self.assertTrue(data2.get("need_login"))
 
-    def test_legacy_logout_redirect_still_works(self):
+    def test_logout_get_is_not_allowed_and_does_not_revoke_session(self):
         self._login()
         resp = self.client.get("/logout", follow_redirects=False)
-        self.assertIn(resp.status_code, (302, 303))
-        # 重定向后会话应失效
+        # SPA catch-all may serve the application shell, but must not run logout.
+        self.assertEqual(resp.status_code, 200)
+        # GET 不得产生退出的状态变化。
         resp2 = self.client.get("/api/auth/current-user")
-        self.assertEqual(resp2.status_code, 401)
+        self.assertEqual(resp2.status_code, 200)
 
     def test_logout_accept_json_returns_json(self):
-        """对抗：旧 /logout 在 Accept: application/json 时也应返回 JSON。"""
+        """POST /logout 保留 JSON 客户端兼容性。"""
         self._login()
-        resp = self.client.get(
+        csrf_token = self.client.get("/api/csrf-token").get_json()["csrf_token"]
+        resp = self.client.post(
             "/logout",
-            headers={"Accept": "application/json"},
+            headers={"Accept": "application/json", "X-CSRFToken": csrf_token},
             follow_redirects=False,
         )
         self.assertEqual(resp.status_code, 200)
         data = resp.get_json()
         self.assertTrue(data.get("success"))
+
+    def test_logout_requires_csrf_and_clears_legacy_auth_marker(self):
+        original_enabled = self.app.config.get("WTF_CSRF_ENABLED")
+        original_check_default = self.app.config.get("WTF_CSRF_CHECK_DEFAULT")
+        self.app.config.update(WTF_CSRF_ENABLED=True, WTF_CSRF_CHECK_DEFAULT=True)
+        try:
+            self._login()
+            rejected = self.client.post("/api/auth/logout")
+            self.assertEqual(rejected.status_code, 400)
+            self.assertEqual(self.client.get("/api/auth/current-user").status_code, 200)
+
+            csrf_token = self.client.get("/api/csrf-token").get_json()["csrf_token"]
+            with self.client.session_transaction() as sess:
+                sess["user_id"] = "legacy-admin"
+            response = self.client.post(
+                "/api/auth/logout",
+                headers={"X-CSRFToken": csrf_token},
+            )
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(self.client.get("/api/auth/current-user").status_code, 401)
+        finally:
+            self.app.config.update(
+                WTF_CSRF_ENABLED=original_enabled,
+                WTF_CSRF_CHECK_DEFAULT=original_check_default,
+            )
 
 
 if __name__ == "__main__":

@@ -32,7 +32,12 @@ class CoreFeatureTests(unittest.TestCase):
         client = self.app.test_client()
         self._login(client)
 
-        resp = client.get("/logout", follow_redirects=False)
+        csrf_token = client.get("/api/csrf-token").get_json()["csrf_token"]
+        resp = client.post(
+            "/logout",
+            headers={"X-CSRFToken": csrf_token},
+            follow_redirects=False,
+        )
         self.assertIn(resp.status_code, (301, 302))
 
         resp = client.get("/api/system/health")

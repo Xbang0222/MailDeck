@@ -106,13 +106,13 @@ def login() -> Any:
 
 
 def logout() -> Any:
-    """退出登录。
+    """退出登录并清除整个会话。
 
-    兼容旧版页面跳转与新前端 SPA：
-    - 默认 GET /logout → 重定向到登录页
-    - Accept: application/json 或 /api/* 路径 → JSON
+    退出是改变服务器状态的操作，路由只允许受 CSRF 保护的 POST。
+    清除整个会话以同时撤销当前的 `logged_in`、历史 `user_id`
+    标记以及 CSRF token，避免仅删除一个标记后仍可通过鉴权。
     """
-    session.pop("logged_in", None)
+    session.clear()
     wants_json = (
         request.is_json
         or request.path.startswith("/api/")
@@ -163,7 +163,7 @@ def api_current_user() -> Any:
 
 def api_logout() -> Any:
     """SPA 退出登录（JSON）。"""
-    session.pop("logged_in", None)
+    session.clear()
     return jsonify({"success": True, "message": "已退出登录"})
 
 
